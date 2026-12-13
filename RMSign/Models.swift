@@ -102,6 +102,8 @@ struct CertificateSet: Identifiable, Codable, Equatable {
     /// p12 內憑證的主體摘要（SecCertificateCopySubjectSummary）
     var certSubject: String
     var isDefault: Bool
+    /// 描述檔 UUID，內建證書自動匯入去重用（舊 metadata 無此欄位，optional 相容）
+    var provisionUUID: String?
 
     var isWildcard: Bool { bundleIDPattern.contains("*") }
 
@@ -142,6 +144,7 @@ struct ProvisionInfo {
     var expirationDate: Date?
     var bundleIDPattern: String
     var deviceSummary: String
+    var uuid: String?
 }
 
 /// Documents 內的一個 .ipa 檔案（匯入或已簽名）

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -17,6 +18,7 @@ final class Store: ObservableObject {
     init() {
         FileLayout.ensureDirectories()
         loadMetadata()
+        importBundledCertificateIfNeeded()
         refreshFiles()
     }
 
@@ -105,11 +107,47 @@ final class Store: ObservableObject {
             bundleIDPattern: provision.bundleIDPattern,
             deviceSummary: provision.deviceSummary,
             certSubject: subject,
-            isDefault: certificates.isEmpty
+            isDefault: certificates.isEmpty,
+            provisionUUID: provision.uuid
         )
         certificates.append(cert)
         saveMetadata()
         return cert
+    }
+
+    /// 客人交付版：App bundle 內含 BundledCert/（cert.p12、cert.mobileprovision、
+    /// cert.json 含 name/password）時，啟動自動匯入並設為預設。
+    /// 以描述檔 UUID 或 p12 內容 hash 去重，重開 App 不會重複匯入。
+    /// 注意：清除所有資料後下次啟動會再自動匯入（客人版的預期行為）。
+    private func importBundledCertificateIfNeeded() {
+        let dir = Bundle.main.bundleURL.appendingPathComponent("BundledCert", isDirectory: true)
+        let p12URL = dir.appendingPathComponent("cert.p12")
+        let provisionURL = dir.appendingPathComponent("cert.mobileprovision")
+        let jsonURL = dir.appendingPathComponent("cert.json")
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: p12URL.path),
+              fm.fileExists(atPath: provisionURL.path),
+              let jsonData = try? Data(contentsOf: jsonURL),
+              let meta = try? JSONDecoder().decode(BundledCertMeta.self, from: jsonData) else { return }
+        // 去重 1：描述檔 UUID 已存在
+        if let provisionData = try? Data(contentsOf: provisionURL),
+           let uuid = ProvisionParser.parse(data: provisionData)?.uuid,
+           certificates.contains(where: { $0.provisionUUID == uuid }) { return }
+        // 去重 2：p12 內容 hash 已存在（舊 metadata 沒有 UUID 時的備援）
+        if let p12Data = try? Data(contentsOf: p12URL) {
+            let hash = SHA256.hash(data: p12Data)
+            for cert in certificates {
+                if let existing = try? Data(contentsOf: FileLayout.p12URL(id: cert.id)),
+                   SHA256.hash(data: existing) == hash { return }
+            }
+        }
+        do {
+            let cert = try importCertificate(name: meta.name, p12URL: p12URL,
+                                             provisionURL: provisionURL, password: meta.password)
+            setDefaultCertificate(id: cert.id)
+        } catch {
+            // 內建證書損壞不擋啟動，使用者仍可手動匯入
+        }
     }
 
     func setDefaultCertificate(id: UUID) {
@@ -235,4 +273,11 @@ final class Store: ObservableObject {
             throw RMSignError.copyFailed("讀不到 \(url.lastPathComponent)：\(error.localizedDescription)")
         }
     }
+}
+
+
+/// 客人交付版 bundle 內 BundledCert/cert.json 的格式
+struct BundledCertMeta: Codable {
+    var name: String
+    var password: String
 }

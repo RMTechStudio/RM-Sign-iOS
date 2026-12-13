@@ -5,6 +5,14 @@ struct SettingsView: View {
     @AppStorage(InstallRelay.userDefaultsKey) private var relayURLString = InstallRelay.defaultURLString
     @State private var showClearConfirm = false
     @State private var clearedMessage: String?
+    // 製作客人交付版
+    @State private var deliveryCertID: UUID?
+    @State private var deliveryIPAURL: URL?
+    @State private var showDeliveryPicker = false
+    @State private var isMakingDelivery = false
+    @State private var deliveryStage = ""
+    @State private var deliveryResultURL: URL?
+    @State private var deliveryError: String?
 
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -75,6 +83,8 @@ struct SettingsView: View {
                             }
                         }
 
+                        deliveryCard
+
                         GlassCard {
                             VStack(alignment: .leading, spacing: 10) {
                                 SectionTitle(text: "資料")
@@ -142,7 +152,119 @@ struct SettingsView: View {
             } message: {
                 Text("證書、Keychain 密碼、匯入的 IPA、已簽名的 IPA 都會被刪除，無法復原。")
             }
+            .sheet(isPresented: $showDeliveryPicker) {
+                DocumentPicker(isPresented: $showDeliveryPicker) { url in
+                    if FileTypes.normalizedExtension(of: url) == "ipa" {
+                        deliveryIPAURL = url
+                        deliveryError = nil
+                    } else {
+                        deliveryError = RMSignError.wrongExtension(expected: "ipa",
+                                                                  got: url.pathExtension.lowercased()).errorDescription
+                    }
+                }
+                .ignoresSafeArea()
+            }
             .onAppear { store.refreshFiles() }
+        }
+    }
+
+    /// 製作客人交付版：選客人證書 + 未簽名 RM 簽名 IPA，
+    /// 產出內建證書的已簽名 IPA，客人安裝後自動匯入證書。
+    private var deliveryCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(text: "製作客人交付版")
+                Text("選客人的證書與未簽名的 RM 簽名 IPA，產出內建證書的交付版。客人安裝後首次開啟，證書會自動匯入並設為預設。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if store.certificates.isEmpty {
+                    Text("尚無證書，請先到「證書」分頁匯入客人證書。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Picker("客人證書", selection: $deliveryCertID) {
+                        ForEach(store.certificates) { cert in
+                            Text(cert.isDefault ? "\(cert.name)（預設）" : cert.name)
+                                .tag(Optional(cert.id))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(Color.primary)
+                }
+                SecondaryButton(title: deliveryIPAURL.map { "IPA：\($0.lastPathComponent)" } ?? "選擇未簽名 RM 簽名 IPA",
+                                icon: "doc.zipper") {
+                    showDeliveryPicker = true
+                }
+                Label("交付版 IPA 內含客人的 p12 與密碼，安裝連結請勿公開；個人證書綁客人 UDID，其他裝置無法使用。",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                if isMakingDelivery {
+                    Text(deliveryStage).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let deliveryError {
+                    Label(deliveryError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                PrimaryButton(title: isMakingDelivery ? "製作中…" : "製作客人交付版",
+                              icon: "gift.fill",
+                              disabled: isMakingDelivery || store.certificates.isEmpty || deliveryIPAURL == nil) {
+                    makeDelivery()
+                }
+                if let deliveryResultURL {
+                    Label("完成：\(deliveryResultURL.lastPathComponent)",
+                          systemImage: "checkmark.circle.fill")
+                        .font(.subheadline).foregroundStyle(.green)
+                    ShareLink(item: deliveryResultURL) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.and.arrow.up")
+                            Text("分享 / 匯出交付版 IPA").font(.subheadline.bold())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(Color.primary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func makeDelivery() {
+        guard let ipaURL = deliveryIPAURL else { return }
+        let cert = store.certificates.first(where: { $0.id == deliveryCertID }) ?? store.defaultCertificate
+        guard let cert else {
+            deliveryError = "尚未匯入證書。"
+            return
+        }
+        guard let password = store.password(for: cert) else {
+            deliveryError = RMSignError.passwordMissing.errorDescription
+            return
+        }
+        isMakingDelivery = true
+        deliveryError = nil
+        deliveryResultURL = nil
+        deliveryStage = "準備中…"
+        let stageBinding = $deliveryStage
+        Task {
+            do {
+                let output = try await Task.detached(priority: .userInitiated) {
+                    try SigningEngine.makeCustomerDelivery(ipaURL: ipaURL,
+                                                           certificate: cert,
+                                                           password: password) { stage in
+                        Task { @MainActor in stageBinding.wrappedValue = stage }
+                    }
+                }.value
+                deliveryResultURL = output
+                deliveryStage = ""
+                store.refreshFiles()
+            } catch {
+                deliveryError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                deliveryStage = ""
+            }
+            isMakingDelivery = false
         }
     }
 

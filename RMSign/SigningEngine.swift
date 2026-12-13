@@ -11,6 +11,12 @@ struct SigningOptions: Sendable {
     var customMinimumOS = ""
     var removeDeviceLimit = false
     var injectDylibURLs: [URL] = []
+    /// 客人交付版：簽名前把證書三檔塞進 .app/BundledCert/（密碼寫入 cert.json）
+    var embedCertificate = false
+    var embedCertificateName = ""
+    var embedCertificatePassword = ""
+    /// 指定輸出檔名（空字串用預設 <名稱>-signed.ipa）
+    var outputFileName = ""
 }
 
 enum SigningEngine {
@@ -132,6 +138,11 @@ enum SigningEngine {
         if !options.injectDylibURLs.isEmpty {
             try injectDylibs(options.injectDylibURLs, into: appURL)
         }
+        if options.embedCertificate {
+            try embedBundledCertificate(into: appURL, p12URL: p12URL, provisionURL: provisionURL,
+                                        name: options.embedCertificateName,
+                                        password: options.embedCertificatePassword)
+        }
         // arm64e slice 修正（Feather 無條件執行）：主執行檔與 Frameworks 內 Mach-O
         fixupARM64eSlices(appURL: appURL)
         log("呼叫 Zsign 簽名")
@@ -152,7 +163,9 @@ enum SigningEngine {
 
         log("打包中"); progress("打包已簽名 IPA 中…")
         FileLayout.ensureDirectories()
-        let outputName = FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
+        let outputName = options.outputFileName.isEmpty
+            ? FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
+            : options.outputFileName
         let destination = FileLayout.signedDir.appendingPathComponent(outputName)
         // 同名舊檔直接取代，避免 Signed 資料夾越積越多
         try? fm.removeItem(at: destination)
@@ -165,6 +178,40 @@ enum SigningEngine {
         }
         log("完成：\(destination.lastPathComponent)"); progress("完成")
         return destination
+    }
+
+    /// 製作客人交付版：把證書塞進未簽名 RM 簽名 IPA 的 .app/BundledCert/，
+    /// 再用該證書簽名，輸出 Signed/RMSign-客人版-signed.ipa。
+    /// 客人安裝後首次啟動會自動匯入內建證書並設為預設。
+    /// 注意：交付版 IPA 內含 p12 與密碼，安裝連結勿公開（個人證書綁 UDID，
+    /// 其他裝置裝不了，但仍不應公開散布）。
+    static func makeCustomerDelivery(ipaURL: URL,
+                                     certificate: CertificateSet,
+                                     password: String,
+                                     progress: @escaping @Sendable (String) -> Void) throws -> URL {
+        var options = SigningOptions()
+        options.embedCertificate = true
+        options.embedCertificateName = certificate.name
+        options.embedCertificatePassword = password
+        options.outputFileName = "RMSign-客人版-signed.ipa"
+        return try sign(ipaURL: ipaURL, certificate: certificate, password: password,
+                        customName: "", customBundleID: "", customVersion: "",
+                        options: options, progress: progress)
+    }
+
+    /// 把證書三檔寫入 .app/BundledCert/（簽名前執行，Zsign 一併封簽）
+    private static func embedBundledCertificate(into appURL: URL, p12URL: URL, provisionURL: URL,
+                                                name: String, password: String) throws {
+        let fm = FileManager.default
+        let dir = appURL.appendingPathComponent("BundledCert", isDirectory: true)
+        try? fm.removeItem(at: dir)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try fm.copyItem(at: p12URL, to: dir.appendingPathComponent("cert.p12"))
+        try fm.copyItem(at: provisionURL, to: dir.appendingPathComponent("cert.mobileprovision"))
+        let meta = BundledCertMeta(name: name, password: password)
+        let data = try JSONEncoder().encode(meta)
+        try data.write(to: dir.appendingPathComponent("cert.json"), options: .atomic)
+        log("已內建證書到 BundledCert/（客人交付版）")
     }
 
     // MARK: - 內部工具
