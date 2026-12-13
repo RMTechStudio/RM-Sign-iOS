@@ -3,6 +3,7 @@ import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject var store: Store
+    @ObservedObject private var language = LanguageStore.shared
     @AppStorage(InstallRelay.userDefaultsKey) private var relayURLString = InstallRelay.defaultURLString
     @State private var showClearConfirm = false
     @State private var clearedMessage: String?
@@ -50,6 +51,30 @@ struct SettingsView: View {
                         HeaderCard(title: L("設定"),
                                    subtitle: L("RM 簽名 %@ · 原生 SwiftUI · 簽名引擎 Zsign", String(describing: (appVersion))),
                                    icon: "gearshape.fill")
+
+                        GlassCard {
+                            VStack(alignment: .leading, spacing: 10) {
+                                SectionTitle(text: L("語言"))
+                                ForEach(AppLanguage.allCases) { option in
+                                    Button {
+                                        language.current = option
+                                    } label: {
+                                        HStack {
+                                            Text(option.displayName)
+                                                .font(.subheadline)
+                                                .foregroundStyle(Color.primary)
+                                            Spacer()
+                                            if language.current == option {
+                                                Image(systemName: "checkmark")
+                                                    .font(.subheadline.bold())
+                                            }
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
 
                         GlassCard {
                             VStack(alignment: .leading, spacing: 10) {
