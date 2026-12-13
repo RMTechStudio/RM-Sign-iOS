@@ -1,5 +1,6 @@
 import Foundation
 import ZIPFoundation
+import Zip
 import Zsign
 
 /// 簽名核心：解壓 IPA → 用 Zsign 簽 .app bundle → 把 Payload 打包回 .ipa。
@@ -140,7 +141,7 @@ enum SigningEngine {
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
         do {
             // shouldKeepParent: true 確保 zip 根目錄是 Payload/，符合 IPA 結構
-            try fm.zipItem(at: payloadDir, to: destination, shouldKeepParent: true, compressionMethod: .deflate, progress: nil)
+            try Zip.zipFiles(paths: [payloadDir], zipFilePath: destination, password: nil, progress: nil)
         } catch {
             throw RMSignError.zipFailed(error.localizedDescription)
         }
@@ -221,24 +222,11 @@ enum SigningEngine {
             throw RMSignError.invalidIPA("找不到 IPA 檔案，可能已被刪除。")
         }
         do {
-            // 逐檔串流解壓。路徑用字串拼接，不可用 appendingPathComponent(entry.path)
-            // （含斜線的路徑會被編碼，2026-12-14 實測找不到 Payload 即此因）。
-            guard let archive = Archive(url: ipaURL, accessMode: .read) else {
-                throw RMSignError.unzipFailed("無法開啟 IPA（zip）檔案。")
-            }
-            var entryCount = 0
-            for entry in archive {
-                entryCount += 1
-                guard !entry.path.split(separator: "/").contains("..") else { continue }
-                let destination = URL(fileURLWithPath: workDir.path + "/" + entry.path)
-                if entry.type == .directory {
-                    try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-                } else {
-                    try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    _ = try archive.extract(entry, to: destination)
-                }
-            }
-            log("解壓條目數：\(entryCount)")
+            // 照 Feather 用 Zip 函式庫解壓（保留執行權限，ZIPFoundation 會遺失，
+            // 2026-12-14 實測「無法驗證完整性」）。
+            Zip.addCustomFileExtension("ipa")
+            try Zip.unzipFile(ipaURL, destination: workDir, overwrite: true, password: nil, progress: nil)
+            log("Zip 解壓完成")
         } catch let error as RMSignError {
             log("解壓失敗：\(error.localizedDescription)")
             throw error
