@@ -72,6 +72,14 @@ struct SettingsView: View {
                                     Label("Facebook 聯絡客服", systemImage: "person.crop.circle.fill")
                                         .font(.subheadline.bold())
                                 }
+                                Link(destination: URL(string: "https://www.instagram.com/rm_studio_27")!) {
+                                    Label("Instagram", systemImage: "camera.fill")
+                                        .font(.subheadline)
+                                }
+                                Link(destination: URL(string: "https://t.me/rmstudio_store")!) {
+                                    Label("Telegram", systemImage: "paperplane.fill")
+                                        .font(.subheadline)
+                                }
                             }
                         }
 
