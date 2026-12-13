@@ -104,19 +104,21 @@ enum SigningEngine {
             }
         }
         // 照 Feather：先刪舊描述檔與舊簽名，Zsign 簽名時重新嵌入
-        for sub in ["embedded.mobileprovision", "_CodeSignature"] {
+        for sub in ["embedded.mobileprovision", "_CodeSignature", "com.apple.WatchPlaceholder", "SignedByEsign"] {
             let item = appURL.appendingPathComponent(sub)
             if fm.fileExists(atPath: item.path) {
                 try? fm.removeItem(at: item)
                 log("已移除舊 \(sub)")
             }
         }
+        // 刪巢狀 _CodeSignature（Frameworks 內殘留舊簽名會干擾重簽）
+        if let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: nil) {
+            for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "_CodeSignature" {
+                try? fm.removeItem(at: fileURL)
+            }
+        }
         try applyInfoPlistEdits(appURL: appURL, customName: customName,
                                 customBundleID: customBundleID, customVersion: customVersion)
-        let effectiveBundleID = customBundleID.isEmpty ? originalInfo.bundleID : customBundleID
-        let entitlementsURL = try makeEntitlementsFile(provisionURL: provisionURL,
-                                                        bundleID: effectiveBundleID,
-                                                        in: workDir)
         // ZIPFoundation 解壓不還原 Unix 執行權限，主程式沒 +x 會「無法驗證完整性」
         // （2026-12-14 公車 App 實測）。簽名前把 .app 內檔案權限設為 755。
         if let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: nil) {
@@ -124,14 +126,14 @@ enum SigningEngine {
                 try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fileURL.path)
             }
         }
-        log("已設定執行權限，entitlements 已產生，呼叫 Zsign 簽名")
+        log("呼叫 Zsign 簽名")
         progress("簽名中…（大型 App 可能需要一點時間）")
         var completionOK: Bool?
         let ok = Zsign.sign(appPath: appURL.path,
                             provisionPath: provisionURL.path,
                             p12Path: p12URL.path,
                             p12Password: password,
-                            entitlementsPath: entitlementsURL.path,
+                            entitlementsPath: "", // 照 Feather 預設不傳自訂 entitlements，Zsign 自行從描述檔取
                             removeProvision: true) // 此參數語意為「保留描述檔」，false 會移除導致無法驗證完整性 { success in
             completionOK = success
         }
@@ -172,7 +174,7 @@ enum SigningEngine {
             dict["CFBundleName"] = customName
         }
         if !customBundleID.isEmpty { dict["CFBundleIdentifier"] = customBundleID }
-        if !customVersion.isEmpty { dict["CFBundleShortVersionString"] = customVersion }
+        if !customVersion.isEmpty { dict["CFBundleShortVersionString"] = customVersion; dict["CFBundleVersion"] = customVersion }
         let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
         try data.write(to: plistURL)
         log("Info.plist 已修改")
