@@ -14,11 +14,14 @@ packages:
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation
     from: 0.9.19
+  Zip:
+    url: https://github.com/marmelroy/Zip
+    from: 2.1.2
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3.0"
-    CURRENT_PROJECT_VERSION: "13"
+    MARKETING_VERSION: "1.3.1"
+    CURRENT_PROJECT_VERSION: "14"
 targets:
   RMSign:
     type: application
@@ -30,6 +33,8 @@ targets:
         product: Zsign
       - package: ZIPFoundation
         product: ZIPFoundation
+      - package: Zip
+        product: Zip
     info:
       path: RMSign/Info.plist
       properties:
