@@ -119,13 +119,8 @@ enum SigningEngine {
         }
         try applyInfoPlistEdits(appURL: appURL, customName: customName,
                                 customBundleID: customBundleID, customVersion: customVersion)
-        // ZIPFoundation 解壓不還原 Unix 執行權限，主程式沒 +x 會「無法驗證完整性」
-        // （2026-12-14 公車 App 實測）。簽名前把 .app 內檔案權限設為 755。
-        if let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: nil) {
-            for case let fileURL as URL in enumerator {
-                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fileURL.path)
-            }
-        }
+        // arm64e slice 修正（Feather 無條件執行）：主執行檔與 Frameworks 內 Mach-O
+        fixupARM64eSlices(appURL: appURL)
         log("呼叫 Zsign 簽名")
         progress("簽名中…（大型 App 可能需要一點時間）")
         var completionOK: Bool?
@@ -212,6 +207,51 @@ enum SigningEngine {
         let outData = try PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
         try outData.write(to: outURL)
         return outURL
+    }
+
+    /// 修正 arm64e slice 的 CPU subtype（加上 CPU_SUBTYPE_LIB64 0x80000000），
+    /// 否則 iOS 26 重簽後可能拒絕安裝。處理 fat 與 thin Mach-O。
+    private static func fixupARM64eSlices(appURL: URL) {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
+        for case let fileURL as URL in enumerator {
+            guard (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                  let handle = try? FileHandle(forUpdating: fileURL) else { continue }
+            defer { try? handle.close() }
+            guard let magicData = try? handle.read(upToCount: 4), magicData.count == 4 else { continue }
+            let magic = magicData.withUnsafeBytes { $0.load(as: UInt32.self) }
+            // fat: 0xcafebabe (big-endian in file)
+            if magic == 0xBEBAFECA {
+                try? handle.seek(toOffset: 4)
+                guard let nData = try? handle.read(upToCount: 4), nData.count == 4 else { continue }
+                let nArch = UInt32(bigEndian: nData.withUnsafeBytes { $0.load(as: UInt32.self) })
+                for i in 0..<min(nArch, 16) {
+                    let entryOffset = UInt64(8 + i * 20)
+                    try? handle.seek(toOffset: entryOffset)
+                    guard let entry = try? handle.read(upToCount: 20), entry.count == 20 else { continue }
+                    let cpuType = UInt32(bigEndian: entry.withUnsafeBytes { $0.load(fromByteOffset: 0, as: UInt32.self) })
+                    let cpuSubtype = UInt32(bigEndian: entry.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt32.self) })
+                    // CPU_TYPE_ARM64 = 0x0100000C, arm64e subtype = 2
+                    if cpuType == 0x0100000C && (cpuSubtype & 0x00FFFFFF) == 2 && (cpuSubtype & 0x80000000) == 0 {
+                        var newSubtype = (cpuSubtype | 0x80000000).bigEndian
+                        try? handle.seek(toOffset: entryOffset + 4)
+                        try? handle.write(contentsOf: Data(bytes: &newSubtype, count: 4))
+                        log("arm64e 修正：\(fileURL.lastPathComponent)")
+                    }
+                }
+            } else if magic == 0xFEEDFACF { // thin 64-bit, little-endian
+                try? handle.seek(toOffset: 4)
+                guard let cpuData = try? handle.read(upToCount: 8), cpuData.count == 8 else { continue }
+                let cpuType = cpuData.withUnsafeBytes { $0.load(fromByteOffset: 0, as: UInt32.self) }
+                let cpuSubtype = cpuData.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt32.self) }
+                if cpuType == 0x0100000C && (cpuSubtype & 0x00FFFFFF) == 2 && (cpuSubtype & 0x80000000) == 0 {
+                    var newSubtype = cpuSubtype | 0x80000000
+                    try? handle.seek(toOffset: 8)
+                    try? handle.write(contentsOf: Data(bytes: &newSubtype, count: 4))
+                    log("arm64e 修正：\(fileURL.lastPathComponent)")
+                }
+            }
+        }
     }
 
     private static func makeTempDir(prefix: String) throws -> URL {
