@@ -6,6 +6,27 @@ import Zsign
 /// 所有函式都是同步阻塞的，呼叫端必須放在背景執行（Task.detached），不可卡 UI。
 enum SigningEngine {
 
+    /// 簽名日誌寫入 Documents/sign-log.txt，閃退後重開 App 也能看卡在哪一步。
+    static func log(_ message: String) {
+        let fm = FileManager.default
+        let url = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("sign-log.txt")
+        let line = "[\(Date().formatted(date: .omitted, time: .standard))] \(message)\n"
+        if let data = line.data(using: .utf8) {
+            if fm.fileExists(atPath: url.path), let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile(); handle.write(data); try? handle.close()
+            } else {
+                try? data.write(to: url)
+            }
+        }
+    }
+
+    static func clearLog() {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("sign-log.txt")
+        try? "".write(to: url, atomically: true, encoding: .utf8)
+    }
+
     // MARK: - 檢查 IPA
 
     /// 解壓到暫存並解析 .app 的 Info.plist，給 UI 預覽用。暫存目錄用完由呼叫端刪除。
@@ -49,6 +70,10 @@ enum SigningEngine {
                      customVersion: String,
                      progress: @escaping @Sendable (String) -> Void) throws -> URL {
         let fm = FileManager.default
+        clearLog()
+        let ipaSize = (try? fm.attributesOfItem(atPath: ipaURL.path)[.size] as? Int64) ?? -1
+        log("開始簽名：\(ipaURL.lastPathComponent)（\(ipaSize) bytes）")
+        log("自訂名稱=\(customName) BundleID=\(customBundleID) 版本=\(customVersion)")
         let p12URL = FileLayout.p12URL(id: certificate.id)
         let provisionURL = FileLayout.provisionURL(id: certificate.id)
         guard fm.fileExists(atPath: p12URL.path), fm.fileExists(atPath: provisionURL.path) else {
@@ -59,12 +84,14 @@ enum SigningEngine {
         let workDir = try makeTempDir(prefix: "sign")
         defer { try? fm.removeItem(at: workDir) }
 
-        progress("解壓 IPA 中…")
+        log("解壓 IPA 中"); progress("解壓 IPA 中…")
         let appURL = try extractAppBundle(ipaURL: ipaURL, into: workDir)
+        log("解壓完成：\(appURL.lastPathComponent)")
         let originalInfo = try readAppInfo(appURL: appURL)
+        log("App 資訊：\(originalInfo.displayName) \(originalInfo.bundleID) \(originalInfo.version)")
 
 
-        progress("簽名中…（大型 App 可能需要一點時間）")
+        log("呼叫 Zsign 簽名"); progress("簽名中…（大型 App 可能需要一點時間）")
         // Zsign.sign 簽的是 .app bundle 資料夾路徑，不是 .ipa；回傳 Bool 表示成功與否。
         let ok = Zsign.sign(appPath: appURL.path,
                             provisionPath: provisionURL.path,
@@ -73,11 +100,12 @@ enum SigningEngine {
                             customIdentifier: customBundleID,
                             customName: customName,
                             customVersion: customVersion)
+        log("Zsign 回傳：\(ok)")
         guard ok else {
             throw RMSignError.signFailed("Zsign 回傳失敗。")
         }
 
-        progress("打包已簽名 IPA 中…")
+        log("打包中"); progress("打包已簽名 IPA 中…")
         FileLayout.ensureDirectories()
         let outputName = FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
         let destination = FileLayout.signedDir.appendingPathComponent(outputName)
@@ -90,7 +118,7 @@ enum SigningEngine {
         } catch {
             throw RMSignError.zipFailed(error.localizedDescription)
         }
-        progress("完成")
+        log("完成：\(destination.lastPathComponent)"); progress("完成")
         return destination
     }
 
@@ -114,11 +142,29 @@ enum SigningEngine {
             throw RMSignError.invalidIPA("找不到 IPA 檔案，可能已被刪除。")
         }
         do {
-            // 用 ZIPFoundation 官方 unzipItem 整包解壓。預覽已改為只抽 Info.plist，
-            // 簽名時只解壓一次，不再有兩次全解壓累積記憶體的問題。
-            // （自寫逐檔解壓在實機找不到 Payload，2026-12-14 實測失敗，棄用。）
-            try fm.unzipItem(at: ipaURL, to: workDir)
+            // 逐檔串流解壓。路徑用字串拼接，不可用 appendingPathComponent(entry.path)
+            // （含斜線的路徑會被編碼，2026-12-14 實測找不到 Payload 即此因）。
+            guard let archive = Archive(url: ipaURL, accessMode: .read) else {
+                throw RMSignError.unzipFailed("無法開啟 IPA（zip）檔案。")
+            }
+            var entryCount = 0
+            for entry in archive {
+                entryCount += 1
+                guard !entry.path.split(separator: "/").contains("..") else { continue }
+                let destination = URL(fileURLWithPath: workDir.path + "/" + entry.path)
+                if entry.type == .directory {
+                    try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+                } else {
+                    try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    _ = try archive.extract(entry, to: destination)
+                }
+            }
+            log("解壓條目數：\(entryCount)")
+        } catch let error as RMSignError {
+            log("解壓失敗：\(error.localizedDescription)")
+            throw error
         } catch {
+            log("解壓失敗：\(error.localizedDescription)")
             throw RMSignError.unzipFailed(error.localizedDescription)
         }
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
