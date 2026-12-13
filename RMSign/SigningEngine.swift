@@ -103,6 +103,14 @@ enum SigningEngine {
                 log("已移除 \(sub)")
             }
         }
+        // 照 Feather：先刪舊描述檔與舊簽名，Zsign 簽名時重新嵌入
+        for sub in ["embedded.mobileprovision", "_CodeSignature"] {
+            let item = appURL.appendingPathComponent(sub)
+            if fm.fileExists(atPath: item.path) {
+                try? fm.removeItem(at: item)
+                log("已移除舊 \(sub)")
+            }
+        }
         try applyInfoPlistEdits(appURL: appURL, customName: customName,
                                 customBundleID: customBundleID, customVersion: customVersion)
         let effectiveBundleID = customBundleID.isEmpty ? originalInfo.bundleID : customBundleID
