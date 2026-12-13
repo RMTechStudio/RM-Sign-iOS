@@ -17,8 +17,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.2"
+    CURRENT_PROJECT_VERSION: "3"
 targets:
   RMSign:
     type: application
@@ -42,6 +42,11 @@ targets:
         # 讓「檔案」App 看得到 Documents 內容（Signed / Imports / Certificates）
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # 直接安裝：App 內開本機 HTTP 伺服器，供系統安裝程序下載已簽名 IPA
+        NSLocalNetworkUsageDescription: 直接安裝時，RM 簽名會在本機開啟伺服器，讓系統下載已簽名的 IPA 安裝到桌面。IPA 只在本機區網傳輸，不上傳。
+        NSAppTransportSecurity:
+          # 只允許本機/區網 HTTP（本機安裝伺服器與安裝頁），不開放任意 HTTP
+          NSAllowsLocalNetworking: true
         # 宣告可由本 App 開啟的檔案類型：.ipa / .p12 / .mobileprovision
         CFBundleDocumentTypes:
           - CFBundleTypeName: iOS App 封裝檔
