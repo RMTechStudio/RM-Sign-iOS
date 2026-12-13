@@ -93,6 +93,15 @@ enum SigningEngine {
 
         // 照 Feather 的呼叫方式：名稱/BundleID/版本自己改 Info.plist，
         // entitlements 從描述檔產生後傳路徑，不傳空字串自訂欄位（實測閃退）。
+        // 移除擴展：Widget/分享擴展需要各自描述檔，用主 App 的 entitlements 簽
+        // 會導致無法安裝（2026-12-14 IG 實測）。成熟工具預設移除 PlugIns/Watch。
+        for sub in ["PlugIns", "Watch"] {
+            let dir = appURL.appendingPathComponent(sub)
+            if fm.fileExists(atPath: dir.path) {
+                try? fm.removeItem(at: dir)
+                log("已移除 \(sub)")
+            }
+        }
         try applyInfoPlistEdits(appURL: appURL, customName: customName,
                                 customBundleID: customBundleID, customVersion: customVersion)
         let effectiveBundleID = customBundleID.isEmpty ? originalInfo.bundleID : customBundleID
@@ -172,6 +181,14 @@ enum SigningEngine {
             if entitlements["keychain-access-groups"] != nil {
                 entitlements["keychain-access-groups"] = ["\(teamID).\(bundleID)"]
             }
+        }
+        // 移除擴展後，app groups / associated domains 等權限與描述檔不符會擋安裝
+        for key in ["com.apple.security.application-groups",
+                    "com.apple.developer.associated-domains",
+                    "com.apple.developer.icloud-container-identifiers",
+                    "com.apple.developer.ubiquity-container-identifiers",
+                    "com.apple.developer.icloud-services"] {
+            entitlements.removeValue(forKey: key)
         }
         let outURL = workDir.appendingPathComponent("entitlements.plist")
         let outData = try PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
