@@ -20,8 +20,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3.5"
-    CURRENT_PROJECT_VERSION: "18"
+    MARKETING_VERSION: "1.3.6"
+    CURRENT_PROJECT_VERSION: "19"
 targets:
   RMSign:
     type: application
