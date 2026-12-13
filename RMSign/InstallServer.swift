@@ -33,12 +33,61 @@ final class InstallServer: ObservableObject {
     private var autoStopTask: Task<Void, Never>?
     private var sessionID = 0
 
-    /// 供連線處理（背景 queue）讀取的設定，用 lock 保護
-    private let lock = NSLock()
-    private var servedIPAURL: URL?
-    private var servedToken: String?
-    private var installHTML: String?
-    private var connections: [UUID: NWConnection] = [:]
+    /// 供連線處理（背景 queue）讀取的設定，集中在 lock 保護的共享狀態裡，
+    /// 避免 @MainActor 隔離的 property 被 nonisolated 連線處理直接存取。
+    private final class SharedState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ipaURL: URL?
+        private var token: String?
+        private var html: String?
+        private var connections: [UUID: NWConnection] = [:]
+
+        func configure(ipaURL: URL, token: String) {
+            lock.lock()
+            self.ipaURL = ipaURL
+            self.token = token
+            html = nil
+            lock.unlock()
+        }
+
+        func setHTML(_ html: String) {
+            lock.lock()
+            self.html = html
+            lock.unlock()
+        }
+
+        /// 清除設定並回傳目前所有連線供呼叫端取消
+        func reset() -> [NWConnection] {
+            lock.lock()
+            let active = Array(connections.values)
+            connections.removeAll()
+            ipaURL = nil
+            token = nil
+            html = nil
+            lock.unlock()
+            return active
+        }
+
+        func addConnection(_ connection: NWConnection, id: UUID) {
+            lock.lock()
+            connections[id] = connection
+            lock.unlock()
+        }
+
+        func removeConnection(id: UUID) {
+            lock.lock()
+            connections.removeValue(forKey: id)
+            lock.unlock()
+        }
+
+        func snapshot() -> (ipaURL: URL?, token: String?, html: String?) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (ipaURL, token, html)
+        }
+    }
+
+    private let shared = SharedState()
 
     private let queue = DispatchQueue(label: "com.cpmrm.RMSign.install-server")
 
@@ -70,11 +119,7 @@ final class InstallServer: ObservableObject {
         statusText = "啟動本機安裝伺服器中…"
 
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        lock.lock()
-        servedIPAURL = ipaURL
-        servedToken = token
-        installHTML = nil
-        lock.unlock()
+        shared.configure(ipaURL: ipaURL, token: token)
 
         let ip = Self.localIPv4Address()
         hostIP = ip ?? "127.0.0.1"
@@ -105,9 +150,7 @@ final class InstallServer: ObservableObject {
 
     /// 設定 /install 頁內容（需先知道 port/IP 組 itms-services 連結，所以啟動後才設定）
     func setInstallPage(html: String) {
-        lock.lock()
-        installHTML = html
-        lock.unlock()
+        shared.setHTML(html)
     }
 
     func stop() {
@@ -116,14 +159,7 @@ final class InstallServer: ObservableObject {
         autoStopTask = nil
         listener?.cancel()
         listener = nil
-        lock.lock()
-        let active = Array(connections.values)
-        connections.removeAll()
-        servedIPAURL = nil
-        servedToken = nil
-        installHTML = nil
-        lock.unlock()
-        for connection in active { connection.cancel() }
+        for connection in shared.reset() { connection.cancel() }
         endBackgroundTask()
         if state != .idle {
             state = .idle
@@ -216,9 +252,7 @@ final class InstallServer: ObservableObject {
 
     private nonisolated func handle(connection: NWConnection) {
         let id = UUID()
-        lock.lock()
-        connections[id] = connection
-        lock.unlock()
+        shared.addConnection(connection, id: id)
         connection.stateUpdateHandler = { [weak self] newState in
             switch newState {
             case .failed, .cancelled:
@@ -232,9 +266,7 @@ final class InstallServer: ObservableObject {
     }
 
     private nonisolated func removeConnection(id: UUID) {
-        lock.lock()
-        connections.removeValue(forKey: id)
-        lock.unlock()
+        shared.removeConnection(id: id)
     }
 
     private nonisolated func receiveRequest(connection: NWConnection, id: UUID, buffer: Data) {
@@ -283,11 +315,10 @@ final class InstallServer: ObservableObject {
             return
         }
 
-        lock.lock()
-        let ipaURL = servedIPAURL
-        let token = servedToken
-        let html = installHTML
-        lock.unlock()
+        let snapshot = shared.snapshot()
+        let ipaURL = snapshot.ipaURL
+        let token = snapshot.token
+        let html = snapshot.html
 
         if path == "/install" {
             guard let html else {
