@@ -1,0 +1,189 @@
+import Foundation
+import UniformTypeIdentifiers
+
+/// App 沙盒內的檔案佈局。全部放在 Documents，配合 UIFileSharingEnabled 讓「檔案」App 看得到。
+enum FileLayout {
+    static var documents: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+    static var certificatesDir: URL { documents.appendingPathComponent("Certificates", isDirectory: true) }
+    static var importsDir: URL { documents.appendingPathComponent("Imports", isDirectory: true) }
+    static var signedDir: URL { documents.appendingPathComponent("Signed", isDirectory: true) }
+    static var metadataFile: URL { documents.appendingPathComponent("certificates.json") }
+
+    static func certificateDir(id: UUID) -> URL {
+        certificatesDir.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+    static func p12URL(id: UUID) -> URL {
+        certificateDir(id: id).appendingPathComponent("cert.p12")
+    }
+    static func provisionURL(id: UUID) -> URL {
+        certificateDir(id: id).appendingPathComponent("profile.mobileprovision")
+    }
+
+    static func ensureDirectories() {
+        let fm = FileManager.default
+        for dir in [certificatesDir, importsDir, signedDir] {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+    }
+
+    /// 若目標已存在，回傳加了 -2、-3… 的不衝突路徑
+    static func uniqueURL(in dir: URL, fileName: String) -> URL {
+        let fm = FileManager.default
+        var candidate = dir.appendingPathComponent(fileName)
+        if !fm.fileExists(atPath: candidate.path) { return candidate }
+        let base = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+        var index = 2
+        while true {
+            let name = ext.isEmpty ? "\(base)-\(index)" : "\(base)-\(index).\(ext)"
+            candidate = dir.appendingPathComponent(name)
+            if !fm.fileExists(atPath: candidate.path) { return candidate }
+            index += 1
+        }
+    }
+
+    static func sanitizedFileName(_ raw: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|")
+        let cleaned = raw.components(separatedBy: bad).joined(separator: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? "App" : cleaned
+    }
+}
+
+/// 一組證書（p12 + mobileprovision）的 metadata。密碼不存這裡，只存 Keychain。
+struct CertificateSet: Identifiable, Codable, Equatable {
+    var id: UUID
+    var name: String
+    var createdAt: Date
+    var provisionName: String
+    var teamName: String
+    var expirationDate: Date?
+    /// 由描述檔 application-identifier 推導的 Bundle ID 樣式，例如 com.example.* 或 com.example.app
+    var bundleIDPattern: String
+    var deviceSummary: String
+    /// p12 內憑證的主體摘要（SecCertificateCopySubjectSummary）
+    var certSubject: String
+    var isDefault: Bool
+
+    var isWildcard: Bool { bundleIDPattern.contains("*") }
+
+    var daysUntilExpiration: Int? {
+        guard let expirationDate else { return nil }
+        return Calendar.current.dateComponents([.day], from: Date(), to: expirationDate).day
+    }
+
+    var expirationText: String {
+        guard let expirationDate else { return "到期日未知" }
+        let dateText = expirationDate.formatted(date: .abbreviated, time: .omitted)
+        guard let days = daysUntilExpiration else { return dateText }
+        if days < 0 { return "\(dateText)（已過期 \(-days) 天）" }
+        if days == 0 { return "\(dateText)（今天到期）" }
+        return "\(dateText)（剩 \(days) 天）"
+    }
+
+    /// 固定 Bundle ID 的描述檔回傳該值；萬用描述檔回傳 nil
+    var fixedBundleID: String? {
+        guard !bundleIDPattern.isEmpty, !isWildcard else { return nil }
+        return bundleIDPattern
+    }
+
+    func matches(bundleID: String) -> Bool {
+        if bundleIDPattern.isEmpty || bundleIDPattern == "*" { return true }
+        if isWildcard {
+            let prefix = String(bundleIDPattern.dropLast()) // 去掉結尾 *
+            return bundleID.hasPrefix(prefix)
+        }
+        return bundleID == bundleIDPattern
+    }
+}
+
+/// 解析 mobileprovision 得到的資訊
+struct ProvisionInfo {
+    var name: String
+    var teamName: String
+    var expirationDate: Date?
+    var bundleIDPattern: String
+    var deviceSummary: String
+}
+
+/// Documents 內的一個 .ipa 檔案（匯入或已簽名）
+struct StoredFile: Identifiable, Equatable {
+    var url: URL
+    var size: Int64
+    var modifiedAt: Date
+
+    var id: String { url.path }
+    var name: String { url.lastPathComponent }
+    var sizeText: String { ByteCountFormatter.string(fromByteCount: size, countStyle: .file) }
+    var dateText: String { modifiedAt.formatted(date: .abbreviated, time: .shortened) }
+}
+
+/// 解壓 IPA 後從 .app/Info.plist 讀到的資訊
+struct AppBundleInfo {
+    var displayName: String
+    var bundleID: String
+    var version: String
+    var build: String
+    var minimumOS: String
+    var iconData: Data?
+}
+
+/// fileImporter 用的 UTType（以副檔名建立；建立失敗時退回 .data 並在選檔後檢查副檔名）
+enum FileTypes {
+    static func types(forExtension ext: String) -> [UTType] {
+        if let type = UTType(filenameExtension: ext) { return [type] }
+        return [.data]
+    }
+    static var ipa: [UTType] { types(forExtension: "ipa") }
+    static var p12: [UTType] { types(forExtension: "p12") }
+    static var mobileprovision: [UTType] { types(forExtension: "mobileprovision") }
+}
+
+enum RMSignError: LocalizedError {
+    case wrongExtension(expected: String, got: String)
+    case p12PasswordWrong
+    case p12Unreadable(String)
+    case provisionUnreadable
+    case copyFailed(String)
+    case invalidIPA(String)
+    case noAppBundle
+    case unzipFailed(String)
+    case zipFailed(String)
+    case signFailed(String)
+    case certificateFilesMissing
+    case passwordMissing
+    case bundleIDMismatch(pattern: String, bundleID: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .wrongExtension(let expected, let got):
+            return "檔案類型不對：需要 .\(expected) 檔案，你選的是 .\(got)。"
+        case .p12PasswordWrong:
+            return "p12 密碼錯誤（或檔案已損壞），請確認密碼後再匯入。"
+        case .p12Unreadable(let detail):
+            return "讀不到 p12 內容：\(detail)"
+        case .provisionUnreadable:
+            return "解析 mobileprovision 失敗，檔案可能已損壞或不是有效的描述檔。"
+        case .copyFailed(let detail):
+            return "複製檔案失敗：\(detail)"
+        case .invalidIPA(let detail):
+            return "IPA 結構異常：\(detail)"
+        case .noAppBundle:
+            return "IPA 裡找不到 Payload/*.app，這可能不是有效的 IPA 檔案。"
+        case .unzipFailed(let detail):
+            return "解壓 IPA 失敗：\(detail)"
+        case .zipFailed(let detail):
+            return "打包簽名後 IPA 失敗：\(detail)"
+        case .signFailed(let detail):
+            return "簽名失敗：\(detail) 常見原因：證書已被撤銷或過期、描述檔與證書不配對、Bundle ID 與描述檔不符。"
+        case .certificateFilesMissing:
+            return "找不到這組證書的 p12 或描述檔檔案，請重新匯入證書。"
+        case .passwordMissing:
+            return "Keychain 裡找不到這組證書的密碼，請刪除後重新匯入證書。"
+        case .bundleIDMismatch(let pattern, let bundleID):
+            return "Bundle ID「\(bundleID)」與描述檔樣式「\(pattern)」不符，簽出來也無法安裝，請先改成符合的值。"
+        }
+    }
+}

@@ -1,0 +1,233 @@
+import Foundation
+import SwiftUI
+
+/// 全 App 狀態：證書清單、匯入的 IPA、已簽名的 IPA。
+/// 證書檔案在 Documents/Certificates/<uuid>/，密碼在 Keychain，metadata 在 Documents/certificates.json。
+@MainActor
+final class Store: ObservableObject {
+    @Published var certificates: [CertificateSet] = []
+    @Published var importedIPAs: [StoredFile] = []
+    @Published var signedIPAs: [StoredFile] = []
+
+    /// 從其他 App「用 RM 簽名開啟」進來的檔案，交給對應分頁處理
+    @Published var pendingIPASelection: URL?
+    @Published var pendingP12URL: URL?
+    @Published var pendingProvisionURL: URL?
+
+    init() {
+        FileLayout.ensureDirectories()
+        loadMetadata()
+        refreshFiles()
+    }
+
+    var defaultCertificate: CertificateSet? {
+        certificates.first(where: { $0.isDefault }) ?? certificates.first
+    }
+
+    // MARK: - Metadata
+
+    private func loadMetadata() {
+        guard let data = try? Data(contentsOf: FileLayout.metadataFile) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let decoded = try? decoder.decode([CertificateSet].self, from: data) {
+            certificates = decoded
+        }
+    }
+
+    private func saveMetadata() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(certificates) {
+            try? data.write(to: FileLayout.metadataFile, options: .atomic)
+        }
+    }
+
+    func refreshFiles() {
+        FileLayout.ensureDirectories()
+        importedIPAs = listIPAs(in: FileLayout.importsDir)
+        signedIPAs = listIPAs(in: FileLayout.signedDir)
+    }
+
+    private func listIPAs(in dir: URL) -> [StoredFile] {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) else {
+            return []
+        }
+        return urls
+            .filter { $0.pathExtension.lowercased() == "ipa" }
+            .map { url in
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                return StoredFile(url: url,
+                                  size: Int64(values?.fileSize ?? 0),
+                                  modifiedAt: values?.contentModificationDate ?? Date.distantPast)
+            }
+            .sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
+    // MARK: - 證書
+
+    /// 匯入一組證書。會先驗證 p12 密碼與解析描述檔，任一失敗都不會留下半套資料。
+    @discardableResult
+    func importCertificate(name: String, p12URL: URL, provisionURL: URL, password: String) throws -> CertificateSet {
+        let p12Data = try readSecurityScoped(p12URL)
+        let provisionData = try readSecurityScoped(provisionURL)
+
+        let subject = try ProvisionParser.validateP12(data: p12Data, password: password)
+        guard let provision = ProvisionParser.parse(data: provisionData) else {
+            throw RMSignError.provisionUnreadable
+        }
+
+        let id = UUID()
+        let dir = FileLayout.certificateDir(id: id)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try p12Data.write(to: FileLayout.p12URL(id: id), options: .atomic)
+            try provisionData.write(to: FileLayout.provisionURL(id: id), options: .atomic)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw RMSignError.copyFailed(error.localizedDescription)
+        }
+        guard Keychain.save(password: password, account: id.uuidString) else {
+            try? FileManager.default.removeItem(at: dir)
+            throw RMSignError.copyFailed("密碼寫入 Keychain 失敗。")
+        }
+
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cert = CertificateSet(
+            id: id,
+            name: trimmedName.isEmpty ? provision.name : trimmedName,
+            createdAt: Date(),
+            provisionName: provision.name,
+            teamName: provision.teamName,
+            expirationDate: provision.expirationDate,
+            bundleIDPattern: provision.bundleIDPattern,
+            deviceSummary: provision.deviceSummary,
+            certSubject: subject,
+            isDefault: certificates.isEmpty
+        )
+        certificates.append(cert)
+        saveMetadata()
+        return cert
+    }
+
+    func setDefaultCertificate(id: UUID) {
+        for index in certificates.indices {
+            certificates[index].isDefault = certificates[index].id == id
+        }
+        saveMetadata()
+    }
+
+    func deleteCertificate(id: UUID) {
+        Keychain.delete(account: id.uuidString)
+        try? FileManager.default.removeItem(at: FileLayout.certificateDir(id: id))
+        let wasDefault = certificates.first(where: { $0.id == id })?.isDefault ?? false
+        certificates.removeAll { $0.id == id }
+        if wasDefault, !certificates.isEmpty {
+            certificates[0].isDefault = true
+        }
+        saveMetadata()
+    }
+
+    func password(for cert: CertificateSet) -> String? {
+        Keychain.load(account: cert.id.uuidString)
+    }
+
+    // MARK: - IPA 檔案
+
+    /// 把外部 IPA 複製進 Documents/Imports（已在 Imports 內則直接回傳原路徑）
+    @discardableResult
+    func importIPA(from url: URL) throws -> URL {
+        guard url.pathExtension.lowercased() == "ipa" else {
+            throw RMSignError.wrongExtension(expected: "ipa", got: url.pathExtension.lowercased())
+        }
+        if url.deletingLastPathComponent().path == FileLayout.importsDir.path {
+            return url
+        }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        FileLayout.ensureDirectories()
+        let destination = FileLayout.uniqueURL(in: FileLayout.importsDir, fileName: url.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: url, to: destination)
+        } catch {
+            throw RMSignError.copyFailed(error.localizedDescription)
+        }
+        refreshFiles()
+        return destination
+    }
+
+    func deleteFile(_ file: StoredFile) {
+        try? FileManager.default.removeItem(at: file.url)
+        refreshFiles()
+    }
+
+    /// 清除所有資料：證書（含 Keychain 密碼）、匯入 IPA、已簽名 IPA
+    func clearAllData() {
+        for cert in certificates {
+            Keychain.delete(account: cert.id.uuidString)
+        }
+        let fm = FileManager.default
+        for dir in [FileLayout.certificatesDir, FileLayout.importsDir, FileLayout.signedDir] {
+            try? fm.removeItem(at: dir)
+        }
+        try? fm.removeItem(at: FileLayout.metadataFile)
+        certificates = []
+        FileLayout.ensureDirectories()
+        refreshFiles()
+    }
+
+    // MARK: - 從其他 App 開啟檔案
+
+    /// 回傳應該切換到的分頁 index（0 簽名、1 證書），無法處理回傳 nil
+    func handleIncoming(url: URL) -> Int? {
+        switch url.pathExtension.lowercased() {
+        case "ipa":
+            if let copied = try? importIPA(from: url) {
+                pendingIPASelection = copied
+                return 0
+            }
+            return nil
+        case "p12":
+            if let copied = copyToInboxTemp(url) {
+                pendingP12URL = copied
+                return 1
+            }
+            return nil
+        case "mobileprovision":
+            if let copied = copyToInboxTemp(url) {
+                pendingProvisionURL = copied
+                return 1
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// p12 / mobileprovision 先複製到暫存，等使用者在證書頁輸入密碼確認匯入
+    private func copyToInboxTemp(_ url: URL) -> URL? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Incoming", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let destination = FileLayout.uniqueURL(in: dir, fileName: url.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: url, to: destination)
+            return destination
+        } catch {
+            return nil
+        }
+    }
+
+    private func readSecurityScoped(_ url: URL) throws -> Data {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            return try Data(contentsOf: url)
+        } catch {
+            throw RMSignError.copyFailed("讀不到 \(url.lastPathComponent)：\(error.localizedDescription)")
+        }
+    }
+}

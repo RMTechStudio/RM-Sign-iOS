@@ -1,0 +1,43 @@
+import SwiftUI
+
+@main
+struct RMSignApp: App {
+    @StateObject private var store = Store()
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(store)
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject var store: Store
+    @State private var selectedTab = 0
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            SignHomeView()
+                .tabItem { Label("簽名", systemImage: "signature") }
+                .tag(0)
+            CertificatesView()
+                .tabItem { Label("證書", systemImage: "checkmark.shield.fill") }
+                .tag(1)
+            SignedView()
+                .tabItem { Label("已簽名", systemImage: "checkmark.seal.fill") }
+                .tag(2)
+            SettingsView()
+                .tabItem { Label("設定", systemImage: "gearshape.fill") }
+                .tag(3)
+        }
+        .tint(Theme.orangeLight)
+        .onOpenURL { url in
+            // 從「檔案」或其他 App 用 RM 簽名開啟 .ipa / .p12 / .mobileprovision
+            if let tab = store.handleIncoming(url: url) {
+                selectedTab = tab
+            }
+        }
+    }
+}

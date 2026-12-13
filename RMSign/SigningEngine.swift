@@ -1,0 +1,167 @@
+import Foundation
+import ZIPFoundation
+import Zsign
+
+/// 簽名核心：解壓 IPA → 用 Zsign 簽 .app bundle → 把 Payload 打包回 .ipa。
+/// 所有函式都是同步阻塞的，呼叫端必須放在背景執行（Task.detached），不可卡 UI。
+enum SigningEngine {
+
+    // MARK: - 檢查 IPA
+
+    /// 解壓到暫存並解析 .app 的 Info.plist，給 UI 預覽用。暫存目錄用完由呼叫端刪除。
+    static func inspect(ipaURL: URL) throws -> AppBundleInfo {
+        let workDir = try makeTempDir(prefix: "inspect")
+        defer { try? FileManager.default.removeItem(at: workDir) }
+        let appURL = try extractAppBundle(ipaURL: ipaURL, into: workDir)
+        return try readAppInfo(appURL: appURL)
+    }
+
+    // MARK: - 簽名
+
+    /// 完整簽名流程。custom* 只在使用者有修改時傳入，否則傳空字串（不修改）。
+    /// progress 會在背景執行緒被呼叫，呼叫端自行切回 MainActor 更新 UI。
+    static func sign(ipaURL: URL,
+                     certificate: CertificateSet,
+                     password: String,
+                     customName: String,
+                     customBundleID: String,
+                     customVersion: String,
+                     progress: @escaping @Sendable (String) -> Void) throws -> URL {
+        let fm = FileManager.default
+        let p12URL = FileLayout.p12URL(id: certificate.id)
+        let provisionURL = FileLayout.provisionURL(id: certificate.id)
+        guard fm.fileExists(atPath: p12URL.path), fm.fileExists(atPath: provisionURL.path) else {
+            throw RMSignError.certificateFilesMissing
+        }
+
+        // 簽名前先擋下 Bundle ID 與描述檔不符的情況，錯誤訊息比簽完才發現裝不起來清楚
+        if !customBundleID.isEmpty, !certificate.matches(bundleID: customBundleID) {
+            throw RMSignError.bundleIDMismatch(pattern: certificate.bundleIDPattern, bundleID: customBundleID)
+        }
+
+        let workDir = try makeTempDir(prefix: "sign")
+        defer { try? fm.removeItem(at: workDir) }
+
+        progress("解壓 IPA 中…")
+        let appURL = try extractAppBundle(ipaURL: ipaURL, into: workDir)
+        let originalInfo = try readAppInfo(appURL: appURL)
+
+        if customBundleID.isEmpty, !certificate.matches(bundleID: originalInfo.bundleID) {
+            throw RMSignError.bundleIDMismatch(pattern: certificate.bundleIDPattern, bundleID: originalInfo.bundleID)
+        }
+
+        progress("簽名中…（大型 App 可能需要一點時間）")
+        // Zsign.sign 簽的是 .app bundle 資料夾路徑，不是 .ipa；回傳 Bool 表示成功與否。
+        let ok = Zsign.sign(appPath: appURL.path,
+                            provisionPath: provisionURL.path,
+                            p12Path: p12URL.path,
+                            p12Password: password,
+                            customIdentifier: customBundleID,
+                            customName: customName,
+                            customVersion: customVersion)
+        guard ok else {
+            throw RMSignError.signFailed("Zsign 回傳失敗。")
+        }
+
+        progress("打包已簽名 IPA 中…")
+        FileLayout.ensureDirectories()
+        let outputName = FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
+        let destination = FileLayout.signedDir.appendingPathComponent(outputName)
+        // 同名舊檔直接取代，避免 Signed 資料夾越積越多
+        try? fm.removeItem(at: destination)
+        let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
+        do {
+            // shouldKeepParent: true 確保 zip 根目錄是 Payload/，符合 IPA 結構
+            try fm.zipItem(at: payloadDir, to: destination, shouldKeepParent: true, compressionMethod: .deflate, progress: nil)
+        } catch {
+            throw RMSignError.zipFailed(error.localizedDescription)
+        }
+        progress("完成")
+        return destination
+    }
+
+    // MARK: - 內部工具
+
+    private static func makeTempDir(prefix: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RMSign-\(prefix)-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            throw RMSignError.invalidIPA("建立暫存目錄失敗：\(error.localizedDescription)")
+        }
+        return dir
+    }
+
+    /// 解壓 IPA 到 workDir，回傳 Payload/*.app 的路徑
+    private static func extractAppBundle(ipaURL: URL, into workDir: URL) throws -> URL {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: ipaURL.path) else {
+            throw RMSignError.invalidIPA("找不到 IPA 檔案，可能已被刪除。")
+        }
+        do {
+            try fm.unzipItem(at: ipaURL, to: workDir)
+        } catch {
+            throw RMSignError.unzipFailed(error.localizedDescription)
+        }
+        let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
+        guard let contents = try? fm.contentsOfDirectory(at: payloadDir, includingPropertiesForKeys: nil) else {
+            throw RMSignError.noAppBundle
+        }
+        guard let appURL = contents.first(where: { $0.pathExtension.lowercased() == "app" }) else {
+            throw RMSignError.noAppBundle
+        }
+        return appURL
+    }
+
+    private static func readAppInfo(appURL: URL) throws -> AppBundleInfo {
+        let plistURL = appURL.appendingPathComponent("Info.plist")
+        guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
+            throw RMSignError.invalidIPA(".app 內沒有可讀的 Info.plist。")
+        }
+        let displayName = (dict["CFBundleDisplayName"] as? String)
+            ?? (dict["CFBundleName"] as? String)
+            ?? appURL.deletingPathExtension().lastPathComponent
+        return AppBundleInfo(
+            displayName: displayName,
+            bundleID: dict["CFBundleIdentifier"] as? String ?? "",
+            version: dict["CFBundleShortVersionString"] as? String ?? "",
+            build: dict["CFBundleVersion"] as? String ?? "",
+            minimumOS: dict["MinimumOSVersion"] as? String ?? "",
+            iconData: loadIconData(appURL: appURL, info: dict)
+        )
+    }
+
+    /// 盡量找 App 圖示：先看 CFBundleIcons 宣告的檔名，再掃 .app 根目錄的 AppIcon*.png，取最大的
+    private static func loadIconData(appURL: URL, info: [String: Any]) -> Data? {
+        let fm = FileManager.default
+        var candidateNames: [String] = []
+        if let icons = info["CFBundleIcons"] as? [String: Any],
+           let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+           let files = primary["CFBundleIconFiles"] as? [String] {
+            for base in files {
+                candidateNames.append(base + "@3x.png")
+                candidateNames.append(base + "@2x.png")
+                candidateNames.append(base + ".png")
+            }
+        }
+        for name in candidateNames {
+            let url = appURL.appendingPathComponent(name)
+            if let data = try? Data(contentsOf: url) { return data }
+        }
+        guard let contents = try? fm.contentsOfDirectory(at: appURL, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return nil
+        }
+        let pngs = contents.filter {
+            $0.pathExtension.lowercased() == "png" &&
+            $0.lastPathComponent.lowercased().contains("appicon")
+        }
+        func fileSize(_ url: URL) -> Int {
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+            return values?.fileSize ?? 0
+        }
+        let largest = pngs.max { fileSize($0) < fileSize($1) }
+        guard let largest else { return nil }
+        return try? Data(contentsOf: largest)
+    }
+}
