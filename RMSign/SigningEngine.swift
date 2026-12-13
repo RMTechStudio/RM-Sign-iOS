@@ -114,24 +114,10 @@ enum SigningEngine {
             throw RMSignError.invalidIPA("找不到 IPA 檔案，可能已被刪除。")
         }
         do {
-            // 逐檔串流解壓，避免 unzipItem 對大型 IPA 的記憶體尖峰導致閃退
-            guard let archive = Archive(url: ipaURL, accessMode: .read) else {
-                throw RMSignError.unzipFailed("無法開啟 IPA（zip）檔案。")
-            }
-            for entry in archive {
-                let destination = workDir.appendingPathComponent(entry.path)
-                // 防 zip 路徑穿越（不可用路徑前綴比對：/var 與 /private/var 符號連結
-                // 會讓所有檔案被誤跳過，2026-12-14 實測簽名找不到 Payload 即此因）
-                guard !entry.path.split(separator: "/").contains("..") else { continue }
-                if entry.type == .directory {
-                    try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-                } else {
-                    try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    _ = try archive.extract(entry, to: destination)
-                }
-            }
-        } catch let error as RMSignError {
-            throw error
+            // 用 ZIPFoundation 官方 unzipItem 整包解壓。預覽已改為只抽 Info.plist，
+            // 簽名時只解壓一次，不再有兩次全解壓累積記憶體的問題。
+            // （自寫逐檔解壓在實機找不到 Payload，2026-12-14 實測失敗，棄用。）
+            try fm.unzipItem(at: ipaURL, to: workDir)
         } catch {
             throw RMSignError.unzipFailed(error.localizedDescription)
         }
