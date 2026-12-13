@@ -263,7 +263,7 @@ struct AddCertificateView: View {
                 }
             }
             .sheet(isPresented: $showImporter) {
-                DocumentPicker { url in
+                DocumentPicker(isPresented: $showImporter) { url in
                     handlePicked(.success([url]))
                 }
                 .ignoresSafeArea()

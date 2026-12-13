@@ -17,6 +17,7 @@ final class SigningViewModel: ObservableObject {
     @Published var customName = ""
     @Published var customBundleID = ""
     @Published var customVersion = ""
+    private var selectionGeneration = 0
 
     func selectIPA(url: URL, store: Store) {
         errorText = nil
@@ -24,6 +25,8 @@ final class SigningViewModel: ObservableObject {
         resultInfo = nil
         appInfo = nil
         selectedIPAURL = url
+        selectionGeneration += 1
+        let generation = selectionGeneration
         isInspecting = true
         stageText = "讀取 IPA 資訊中…"
         Task {
@@ -31,6 +34,7 @@ final class SigningViewModel: ObservableObject {
                 let info = try await Task.detached(priority: .userInitiated) {
                     try SigningEngine.inspect(ipaURL: url)
                 }.value
+                guard generation == selectionGeneration else { return }
                 appInfo = info
                 customName = info.displayName
                 customBundleID = info.bundleID
@@ -38,10 +42,11 @@ final class SigningViewModel: ObservableObject {
                 applyFixedBundleIDIfNeeded(store: store)
                 stageText = ""
             } catch {
+                guard generation == selectionGeneration else { return }
                 errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 stageText = ""
             }
-            isInspecting = false
+            if generation == selectionGeneration { isInspecting = false }
         }
     }
 
@@ -77,6 +82,9 @@ final class SigningViewModel: ObservableObject {
         let nameToPass = customName != info.displayName ? customName : ""
         let bundleToPass = customBundleID != info.bundleID ? customBundleID : ""
         let versionToPass = customVersion != info.version ? customVersion : ""
+        let effectiveName = customName.isEmpty ? info.displayName : customName
+        let effectiveBundleID = customBundleID.isEmpty ? info.bundleID : customBundleID
+        let effectiveVersion = customVersion.isEmpty ? info.version : customVersion
 
         isSigning = true
         errorText = nil
@@ -97,9 +105,9 @@ final class SigningViewModel: ObservableObject {
                 }.value
                 resultURL = output
                 resultInfo = AppBundleInfo(
-                    displayName: customName.isEmpty ? info.displayName : customName,
-                    bundleID: customBundleID.isEmpty ? info.bundleID : customBundleID,
-                    version: customVersion.isEmpty ? info.version : customVersion,
+                    displayName: effectiveName,
+                    bundleID: effectiveBundleID,
+                    version: effectiveVersion,
                     build: info.build,
                     minimumOS: info.minimumOS,
                     iconData: info.iconData
@@ -143,7 +151,7 @@ struct SignHomeView: View {
             .navigationTitle("簽名")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showIPAImporter) {
-                DocumentPicker { url in
+                DocumentPicker(isPresented: $showIPAImporter) { url in
                     handlePickedIPA(.success([url]))
                 }
                 .ignoresSafeArea()

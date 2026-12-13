@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import SwiftUI
+import UIKit
 import WebKit
 
 /// 安裝 manifest 中繼設定。
@@ -255,18 +256,24 @@ struct InstallWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        if webView.url != url {
+        // 只在目標 URL 真正改變時載入一次；redirect 到 itms-services 後
+        // webView.url 會變，若用它判斷會反覆重載 /install 重複跳安裝提示。
+        if context.coordinator.loadedURL != url {
+            context.coordinator.loadedURL = url
             webView.load(URLRequest(url: url))
         }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        var loadedURL: URL?
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             // itms-services 交給系統跳安裝提示，不要在 WebView 內當一般網頁載入
-            if navigationAction.request.url?.scheme?.lowercased() == "itms-services" {
-                decisionHandler(.allow)
+            if let target = navigationAction.request.url,
+               target.scheme?.lowercased() == "itms-services" {
+                decisionHandler(.cancel)
+                UIApplication.shared.open(target)
                 return
             }
             decisionHandler(.allow)

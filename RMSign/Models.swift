@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// 改用 UIDocumentPickerViewController 直接呈現，asCopy 讓系統先把檔案
 /// 複製進 App 沙盒暫存，避免 security-scoped / iCloud 佔位檔讀不到。
 struct DocumentPicker: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
     var onPick: (URL) -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
@@ -19,14 +20,19 @@ struct DocumentPicker: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        let onPick: (URL) -> Void
-        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+        let parent: DocumentPicker
+        init(parent: DocumentPicker) { self.parent = parent }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if let url = urls.first { onPick(url) }
+            parent.isPresented = false
+            if let url = urls.first { parent.onPick(url) }
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.isPresented = false
         }
     }
 }
