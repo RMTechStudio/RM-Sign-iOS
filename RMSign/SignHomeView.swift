@@ -17,6 +17,12 @@ final class SigningViewModel: ObservableObject {
     @Published var customName = ""
     @Published var customBundleID = ""
     @Published var customVersion = ""
+    // 進階選項，全部預設關閉
+    @Published var fileSharingEnabled = false
+    @Published var customMinimumOS = ""
+    @Published var removeDeviceLimit = false
+    @Published var injectDylibURLs: [URL] = []
+    @Published var logLines: [String] = []
     private var selectionGeneration = 0
 
     func selectIPA(url: URL, store: Store) {
@@ -78,6 +84,14 @@ final class SigningViewModel: ObservableObject {
         let effectiveBundleID = customBundleID.isEmpty ? info.bundleID : customBundleID
         let effectiveVersion = customVersion.isEmpty ? info.version : customVersion
 
+        let options = SigningOptions(fileSharingEnabled: fileSharingEnabled,
+                                     customMinimumOS: customMinimumOS.trimmingCharacters(in: .whitespaces),
+                                     removeDeviceLimit: removeDeviceLimit,
+                                     injectDylibURLs: injectDylibURLs)
+        logLines = []
+        SigningEngine.logHandler = { [weak self] line in
+            Task { @MainActor in self?.logLines.append(line) }
+        }
         isSigning = true
         errorText = nil
         resultURL = nil
@@ -91,7 +105,8 @@ final class SigningViewModel: ObservableObject {
                                            password: password,
                                            customName: nameToPass,
                                            customBundleID: bundleToPass,
-                                           customVersion: versionToPass) { stage in
+                                           customVersion: versionToPass,
+                                           options: options) { stage in
                         Task { @MainActor in self?.stageText = stage }
                     }
                 }.value
@@ -110,6 +125,7 @@ final class SigningViewModel: ObservableObject {
                 errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 stageText = ""
             }
+            SigningEngine.logHandler = nil
             isSigning = false
         }
     }
@@ -120,6 +136,7 @@ struct SignHomeView: View {
     @StateObject private var vm = SigningViewModel()
     @StateObject private var installer = Installer()
     @State private var showIPAImporter = false
+    @State private var showDylibImporter = false
 
     var body: some View {
         NavigationStack {
@@ -145,6 +162,16 @@ struct SignHomeView: View {
             .sheet(isPresented: $showIPAImporter) {
                 DocumentPicker(isPresented: $showIPAImporter) { url in
                     handlePickedIPA(.success([url]))
+                }
+                .ignoresSafeArea()
+            }
+            .sheet(isPresented: $showDylibImporter) {
+                DocumentPicker(isPresented: $showDylibImporter) { url in
+                    if url.pathExtension.lowercased() == "dylib" {
+                        vm.injectDylibURLs.append(url)
+                    } else {
+                        vm.errorText = "請選擇 .dylib 檔案。"
+                    }
                 }
                 .ignoresSafeArea()
             }
@@ -252,6 +279,7 @@ struct SignHomeView: View {
                     certificatePicker
                     editFields(info: info)
                     bundleWarning
+                    advancedOptions
                 } else if !vm.isInspecting {
                     Text("尚未選擇 IPA。選好後這裡會顯示 App 名稱、Bundle ID、版本與圖示。")
                         .font(.subheadline)
@@ -263,6 +291,22 @@ struct SignHomeView: View {
                         ProgressView()
                         Text(vm.stageText).font(.subheadline).foregroundStyle(.secondary)
                     }
+                }
+
+                if !vm.logLines.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(vm.logLines.enumerated()), id: \.offset) { _, line in
+                                Text(line)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .frame(height: 160)
+                    .padding(10)
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
                 PrimaryButton(title: vm.isSigning ? "簽名中…" : "開始簽名",
@@ -411,6 +455,40 @@ struct SignHomeView: View {
             if !vm.customBundleID.isEmpty {
                 vm.customBundleID += suffix
             }
+        }
+    }
+
+
+    /// 進階選項：全部預設關閉，沒開時簽名行為與之前完全相同。
+    private var advancedOptions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider().overlay(Color.primary.opacity(0.12))
+            Text("進階選項").font(.caption).foregroundStyle(.secondary)
+            Toggle("檔案訪問（檔案 App 可見資料夾）", isOn: $vm.fileSharingEnabled)
+                .font(.subheadline)
+            Toggle("移除裝置限制", isOn: $vm.removeDeviceLimit)
+                .font(.subheadline)
+            fieldRow(label: "最低 iOS 版本（留空不改）", text: $vm.customMinimumOS, original: "")
+            HStack(spacing: 10) {
+                SecondaryButton(title: "加入注入 dylib", icon: "syringe") {
+                    showDylibImporter = true
+                }
+            }
+            ForEach(Array(vm.injectDylibURLs.enumerated()), id: \.offset) { index, url in
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.badge.gearshape").foregroundStyle(.secondary)
+                    Text(url.lastPathComponent).font(.subheadline).lineLimit(1)
+                    Spacer()
+                    Button {
+                        vm.injectDylibURLs.remove(at: index)
+                    } label: {
+                        Image(systemName: "trash").foregroundStyle(.red)
+                    }
+                }
+            }
+            Text("進階選項預設關閉；開啟後才會修改 App。注入 dylib 會複製進 App 並加入載入連結。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

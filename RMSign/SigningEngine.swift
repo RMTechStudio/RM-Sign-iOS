@@ -5,10 +5,22 @@ import Zsign
 
 /// 簽名核心：解壓 IPA → 用 Zsign 簽 .app bundle → 把 Payload 打包回 .ipa。
 /// 所有函式都是同步阻塞的，呼叫端必須放在背景執行（Task.detached），不可卡 UI。
+/// 進階簽名選項，全部預設關閉；沒開時行為與 v1.3.7 完全相同。
+struct SigningOptions: Sendable {
+    var fileSharingEnabled = false
+    var customMinimumOS = ""
+    var removeDeviceLimit = false
+    var injectDylibURLs: [URL] = []
+}
+
 enum SigningEngine {
+
+    /// 即時日誌回呼（UI 顯示用），簽名結束後由呼叫端清掉。
+    nonisolated(unsafe) static var logHandler: (@Sendable (String) -> Void)?
 
     /// 簽名日誌寫入 Documents/sign-log.txt，閃退後重開 App 也能看卡在哪一步。
     static func log(_ message: String) {
+        logHandler?(message)
         let fm = FileManager.default
         let url = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("sign-log.txt")
@@ -69,6 +81,7 @@ enum SigningEngine {
                      customName: String,
                      customBundleID: String,
                      customVersion: String,
+                     options: SigningOptions = SigningOptions(),
                      progress: @escaping @Sendable (String) -> Void) throws -> URL {
         let fm = FileManager.default
         clearLog()
@@ -114,7 +127,11 @@ enum SigningEngine {
             }
         }
         try applyInfoPlistEdits(appURL: appURL, customName: customName,
-                                customBundleID: customBundleID, customVersion: customVersion)
+                                customBundleID: customBundleID, customVersion: customVersion,
+                                options: options)
+        if !options.injectDylibURLs.isEmpty {
+            try injectDylibs(options.injectDylibURLs, into: appURL)
+        }
         // arm64e slice 修正（Feather 無條件執行）：主執行檔與 Frameworks 內 Mach-O
         fixupARM64eSlices(appURL: appURL)
         log("呼叫 Zsign 簽名")
@@ -154,8 +171,11 @@ enum SigningEngine {
 
     /// 修改 .app/Info.plist 的名稱、Bundle ID、版本（只改有傳入的欄位）
     private static func applyInfoPlistEdits(appURL: URL, customName: String,
-                                            customBundleID: String, customVersion: String) throws {
-        guard !customName.isEmpty || !customBundleID.isEmpty || !customVersion.isEmpty else { return }
+                                            customBundleID: String, customVersion: String,
+                                            options: SigningOptions = SigningOptions()) throws {
+        guard !customName.isEmpty || !customBundleID.isEmpty || !customVersion.isEmpty
+            || options.fileSharingEnabled || !options.customMinimumOS.isEmpty
+            || options.removeDeviceLimit else { return }
         let plistURL = appURL.appendingPathComponent("Info.plist")
         guard var dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
             throw RMSignError.invalidIPA(".app 內沒有可讀的 Info.plist。")
@@ -166,6 +186,19 @@ enum SigningEngine {
         }
         if !customBundleID.isEmpty { dict["CFBundleIdentifier"] = customBundleID }
         if !customVersion.isEmpty { dict["CFBundleShortVersionString"] = customVersion; dict["CFBundleVersion"] = customVersion }
+        if options.fileSharingEnabled {
+            dict["UIFileSharingEnabled"] = true
+            dict["LSSupportsOpeningDocumentsInPlace"] = true
+            log("已開啟檔案訪問")
+        }
+        if !options.customMinimumOS.isEmpty {
+            dict["MinimumOSVersion"] = options.customMinimumOS
+            log("最低版本改為 \(options.customMinimumOS)")
+        }
+        if options.removeDeviceLimit {
+            dict.removeValue(forKey: "UISupportedDevices")
+            log("已移除裝置限制")
+        }
         let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
         try data.write(to: plistURL)
         log("Info.plist 已修改")
@@ -269,6 +302,119 @@ enum SigningEngine {
                 log("擴展識別碼已改寫：\(fileURL.deletingLastPathComponent().lastPathComponent)")
             }
         }
+    }
+
+
+    // MARK: - dylib 注入
+
+    /// 複製 dylib 進 .app 根目錄、改寫 CydiaSubstrate 路徑、
+    /// 插入 LC_LOAD_DYLIB 到主執行檔。簽名前執行，Zsign 會一併重簽。
+    private static func injectDylibs(_ dylibURLs: [URL], into appURL: URL) throws {
+        let fm = FileManager.default
+        let plistURL = appURL.appendingPathComponent("Info.plist")
+        guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any],
+              let executableName = dict["CFBundleExecutable"] as? String else {
+            throw RMSignError.invalidIPA("找不到主執行檔名稱，無法注入 dylib。")
+        }
+        let executableURL = appURL.appendingPathComponent(executableName)
+        for source in dylibURLs {
+            let destination = appURL.appendingPathComponent(source.lastPathComponent)
+            try? fm.removeItem(at: destination)
+            try fm.copyItem(at: source, to: destination)
+            rewriteSubstratePath(in: destination)
+            try insertLoadDylibCommand(into: executableURL,
+                                       dylibPath: "@executable_path/\(source.lastPathComponent)")
+            log("已注入 dylib：\(source.lastPathComponent)")
+        }
+    }
+
+    /// 把 dylib 內寫死的 CydiaSubstrate 路徑改成 @rpath 版本（原地改寫，尾端補 0）
+    private static func rewriteSubstratePath(in fileURL: URL) {
+        let oldPath = "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
+        let newPath = "@rpath/CydiaSubstrate.framework/CydiaSubstrate"
+        guard var data = try? Data(contentsOf: fileURL),
+              let oldData = oldPath.data(using: .utf8),
+              let newData = newPath.data(using: .utf8) else { return }
+        var replaced = false
+        var searchRange = data.startIndex..<data.endIndex
+        while let range = data.range(of: oldData, in: searchRange) {
+            data.replaceSubrange(range.lowerBound..<range.lowerBound + newData.count, with: newData)
+            for i in (range.lowerBound + newData.count)..<range.upperBound { data[i] = 0 }
+            replaced = true
+            searchRange = range.upperBound..<data.endIndex
+        }
+        if replaced {
+            try? data.write(to: fileURL)
+            log("已改寫 CydiaSubstrate 路徑：\(fileURL.lastPathComponent)")
+        }
+    }
+
+    /// 插入 LC_LOAD_DYLIB load command，處理 fat 與 thin 64-bit Mach-O。
+    /// 利用 header 後的 padding 空間；空間不足時拋錯，不硬寫。
+    private static func insertLoadDylibCommand(into executableURL: URL, dylibPath: String) throws {
+        var data = try Data(contentsOf: executableURL)
+        guard data.count >= 4 else { throw RMSignError.signFailed("主執行檔不是有效的 Mach-O。") }
+        let magic = data.withUnsafeBytes { $0.load(as: UInt32.self) }
+        var sliceOffsets: [Int] = []
+        if magic == 0xBEBAFECA { // fat, big-endian
+            let nArch = Int(UInt32(bigEndian: data.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt32.self) }))
+            for i in 0..<min(nArch, 16) {
+                let entry = 8 + i * 20
+                guard entry + 20 <= data.count else { break }
+                let offset = Int(UInt32(bigEndian: data.withUnsafeBytes { $0.load(fromByteOffset: entry + 8, as: UInt32.self) }))
+                sliceOffsets.append(offset)
+            }
+        } else if magic == 0xFEEDFACF { // thin 64-bit
+            sliceOffsets = [0]
+        } else {
+            throw RMSignError.signFailed("主執行檔不是 64-bit Mach-O，無法注入 dylib。")
+        }
+        for slice in sliceOffsets {
+            try insertLoadCommand(in: &data, sliceOffset: slice, dylibPath: dylibPath)
+        }
+        try data.write(to: executableURL)
+    }
+
+    private static func insertLoadCommand(in data: inout Data, sliceOffset: Int, dylibPath: String) throws {
+        let headerSize = 32 // mach_header_64
+        guard sliceOffset + headerSize <= data.count else {
+            throw RMSignError.signFailed("Mach-O header 不完整。")
+        }
+        func read32(_ offset: Int) -> UInt32 {
+            data.withUnsafeBytes { $0.load(fromByteOffset: offset, as: UInt32.self) }
+        }
+        func write32(_ value: UInt32, at offset: Int) {
+            var v = value
+            data.replaceSubrange(offset..<offset + 4, with: Data(bytes: &v, count: 4))
+        }
+        let ncmds = read32(sliceOffset + 16)
+        let sizeofcmds = Int(read32(sliceOffset + 20))
+        // 已有相同路徑的 load command 就不重複插入
+        let commandsStart = sliceOffset + headerSize
+        let commandsEnd = commandsStart + sizeofcmds
+        guard commandsEnd <= data.count else { throw RMSignError.signFailed("Mach-O load commands 超出檔案範圍。") }
+        if let pathData = dylibPath.data(using: .utf8),
+           data.range(of: pathData, in: commandsStart..<commandsEnd) != nil {
+            log("dylib 已存在於 load commands，略過：\(dylibPath)")
+            return
+        }
+        let pathBytes = Array(dylibPath.utf8) + [0]
+        let cmdSize = (24 + pathBytes.count + 7) / 8 * 8
+        // header 後 padding 必須全為 0 且足夠放新 command
+        guard commandsEnd + cmdSize <= data.count,
+              data[commandsEnd..<commandsEnd + cmdSize].allSatisfy({ $0 == 0 }) else {
+            throw RMSignError.signFailed("主執行檔沒有足夠空間插入 dylib 連結。")
+        }
+        var command = Data()
+        for value: UInt32 in [0xC, UInt32(cmdSize), 24, 2, 0, 0] { // LC_LOAD_DYLIB
+            var v = value
+            command.append(Data(bytes: &v, count: 4))
+        }
+        command.append(contentsOf: pathBytes)
+        command.append(Data(count: cmdSize - command.count))
+        data.replaceSubrange(commandsEnd..<commandsEnd + cmdSize, with: command)
+        write32(ncmds + 1, at: sliceOffset + 16)
+        write32(UInt32(sizeofcmds + cmdSize), at: sliceOffset + 20)
     }
 
     private static func makeTempDir(prefix: String) throws -> URL {
