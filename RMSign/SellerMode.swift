@@ -76,9 +76,9 @@ enum InstallWorker {
     /// GET /status/<id> 回傳；欄位都 optional，Worker 多回的欄位忽略。
     struct StatusResult: Decodable {
         var downloads: Int?
-        var lastDownloadAt: String?
-        var installedAt: String?
-        var expiresAt: String?
+        var lastDownloadAt: Double?
+        var installedAt: Double?
+        var expiresAt: Double?
 
         var isInstalled: Bool { installedAt != nil || (downloads ?? 0) > 0 }
     }
@@ -156,6 +156,11 @@ enum DeliveryDateFormat {
         let date = formatter.date(from: isoString) ?? ISO8601DateFormatter().date(from: isoString)
         guard let date else { return isoString }
         return display(date: date)
+    }
+
+    static func display(epochMs: Double?) -> String? {
+        guard let epochMs else { return nil }
+        return display(date: Date(timeIntervalSince1970: epochMs / 1000))
     }
 
     static func display(date: Date) -> String {

@@ -416,10 +416,10 @@ struct SettingsView: View {
                     Label("未安裝", systemImage: "clock")
                         .font(.subheadline).foregroundStyle(.orange)
                 }
-                if let installed = DeliveryDateFormat.display(isoString: status.installedAt) {
+                if let installed = DeliveryDateFormat.display(epochMs: status.installedAt) {
                     Text("安裝時間：\(installed)").font(.caption).foregroundStyle(.secondary)
                 }
-                if let expires = DeliveryDateFormat.display(isoString: status.expiresAt) {
+                if let expires = DeliveryDateFormat.display(epochMs: status.expiresAt) {
                     Text("連結到期：\(expires)").font(.caption).foregroundStyle(.secondary)
                 }
             }
