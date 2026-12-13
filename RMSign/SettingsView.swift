@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject var store: Store
@@ -13,6 +14,19 @@ struct SettingsView: View {
     @State private var deliveryStage = ""
     @State private var deliveryResultURL: URL?
     @State private var deliveryError: String?
+    // 賣家模式
+    @State private var sellerUnlocked = SellerKey.isUnlocked
+    @State private var sellerKeyInput = ""
+    @State private var sellerMessage: String?
+    @State private var isUploadingDelivery = false
+    @State private var uploadError: String?
+    @State private var lastInstallURL: String?
+    @State private var linkCopied = false
+    @State private var deliveryRecords: [DeliveryRecord] = DeliveryHistory.load()
+    @State private var recordStatuses: [String: InstallWorker.StatusResult] = [:]
+    @State private var statusLoadingIDs: Set<String> = []
+    @State private var statusErrors: [String: String] = [:]
+    @State private var lastDeliveryCertName = ""
 
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -83,7 +97,12 @@ struct SettingsView: View {
                             }
                         }
 
-                        deliveryCard
+                        sellerModeCard
+
+                        if sellerUnlocked {
+                            deliveryCard
+                            deliveryHistoryCard
+                        }
 
                         GlassCard {
                             VStack(alignment: .leading, spacing: 10) {
@@ -217,6 +236,44 @@ struct SettingsView: View {
                     Label("完成：\(deliveryResultURL.lastPathComponent)",
                           systemImage: "checkmark.circle.fill")
                         .font(.subheadline).foregroundStyle(.green)
+                    if isUploadingDelivery {
+                        Label("上傳中，產生安裝連結…", systemImage: "icloud.and.arrow.up")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let lastInstallURL {
+                        Label("安裝連結（安裝後 7 天自動刪除）", systemImage: "link")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(lastInstallURL)
+                            .font(.footnote.monospaced())
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 10) {
+                            SecondaryButton(title: linkCopied ? "已複製" : "複製連結",
+                                            icon: "doc.on.doc") {
+                                UIPasteboard.general.string = lastInstallURL
+                                linkCopied = true
+                            }
+                            ShareLink(item: lastInstallURL) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "square.and.arrow.up")
+                                    Text("分享連結").font(.subheadline.bold())
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .foregroundStyle(Color.primary)
+                            }
+                        }
+                    }
+                    if let uploadError {
+                        Label("上傳失敗：\(uploadError)",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline).foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SecondaryButton(title: "重新上傳", icon: "arrow.clockwise") {
+                            uploadDelivery(ipaURL: deliveryResultURL)
+                        }
+                    }
                     ShareLink(item: deliveryResultURL) {
                         HStack(spacing: 8) {
                             Image(systemName: "square.and.arrow.up")
@@ -246,6 +303,10 @@ struct SettingsView: View {
         isMakingDelivery = true
         deliveryError = nil
         deliveryResultURL = nil
+        uploadError = nil
+        lastInstallURL = nil
+        linkCopied = false
+        lastDeliveryCertName = cert.name
         deliveryStage = "準備中…"
         let stageBinding = $deliveryStage
         Task {
@@ -260,11 +321,183 @@ struct SettingsView: View {
                 deliveryResultURL = output
                 deliveryStage = ""
                 store.refreshFiles()
+                uploadDelivery(ipaURL: output)
             } catch {
                 deliveryError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 deliveryStage = ""
             }
             isMakingDelivery = false
+        }
+    }
+
+    /// 賣家模式入口：輸入金鑰存 Keychain 解鎖賣家功能；未解鎖只顯示這張卡。
+    private var sellerModeCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(text: "賣家模式")
+                if sellerUnlocked {
+                    Label("已解鎖：製作客人交付版、安裝連結與交付清單已顯示。",
+                          systemImage: "lock.open.fill")
+                        .font(.subheadline).foregroundStyle(.green)
+                    SecondaryButton(title: "鎖定賣家模式（刪除金鑰）", icon: "lock.fill") {
+                        SellerKey.clear()
+                        sellerUnlocked = false
+                        sellerMessage = "已鎖定，金鑰已從 Keychain 刪除。"
+                    }
+                } else {
+                    Text("輸入賣家上傳金鑰以顯示製作客人交付版功能。金鑰只存本機 Keychain。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SecureField("上傳金鑰", text: $sellerKeyInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.subheadline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    PrimaryButton(title: "解鎖賣家模式", icon: "key.fill",
+                                  disabled: sellerKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                        if SellerKey.save(sellerKeyInput) {
+                            sellerKeyInput = ""
+                            sellerUnlocked = true
+                            sellerMessage = nil
+                        } else {
+                            sellerMessage = "金鑰儲存失敗，請再試一次。"
+                        }
+                    }
+                }
+                if let sellerMessage {
+                    Text(sellerMessage).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// 最近交付清單：每筆可查客人安裝狀態。
+    private var deliveryHistoryCard: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionTitle(text: "最近交付")
+                if deliveryRecords.isEmpty {
+                    Text("尚無交付紀錄。製作客人交付版並上傳成功後會記錄在這裡。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    ForEach(deliveryRecords) { record in
+                        deliveryRecordRow(record)
+                        if record.id != deliveryRecords.last?.id {
+                            Divider()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func deliveryRecordRow(_ record: DeliveryRecord) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(record.certName).font(.subheadline.bold())
+                Spacer()
+                Text(DeliveryDateFormat.display(date: record.createdAt))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text(record.installURL)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let status = recordStatuses[record.id] {
+                if status.isInstalled {
+                    Label("已安裝 · 下載 \(status.downloads ?? 0) 次",
+                          systemImage: "checkmark.circle.fill")
+                        .font(.subheadline).foregroundStyle(.green)
+                } else {
+                    Label("未安裝", systemImage: "clock")
+                        .font(.subheadline).foregroundStyle(.orange)
+                }
+                if let installed = DeliveryDateFormat.display(isoString: status.installedAt) {
+                    Text("安裝時間：\(installed)").font(.caption).foregroundStyle(.secondary)
+                }
+                if let expires = DeliveryDateFormat.display(isoString: status.expiresAt) {
+                    Text("連結到期：\(expires)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let error = statusErrors[record.id] {
+                Text("查狀態失敗：\(error)").font(.caption).foregroundStyle(.red)
+            }
+            HStack(spacing: 10) {
+                SecondaryButton(title: statusLoadingIDs.contains(record.id) ? "查詢中…" : "查狀態",
+                                icon: "arrow.clockwise") {
+                    checkStatus(record: record)
+                }
+                SecondaryButton(title: "複製連結", icon: "doc.on.doc") {
+                    UIPasteboard.general.string = record.installURL
+                }
+                Button(role: .destructive) {
+                    deliveryRecords = DeliveryHistory.remove(id: record.id)
+                    recordStatuses[record.id] = nil
+                    statusErrors[record.id] = nil
+                } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(.red)
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 14)
+                        .background(Color.red.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// 製作完成後自動上傳客人版 IPA，拿安裝連結並記錄交付。
+    private func uploadDelivery(ipaURL: URL) {
+        guard let key = SellerKey.current else {
+            uploadError = "尚未解鎖賣家模式。"
+            return
+        }
+        isUploadingDelivery = true
+        uploadError = nil
+        linkCopied = false
+        let certName = lastDeliveryCertName
+        Task {
+            do {
+                let info = try await Task.detached(priority: .userInitiated) {
+                    try SigningEngine.inspect(ipaURL: ipaURL)
+                }.value
+                let result = try await InstallWorker.upload(
+                    ipaURL: ipaURL,
+                    bundle: info.bundleID,
+                    version: info.version,
+                    title: info.displayName,
+                    key: key)
+                lastInstallURL = result.installUrl
+                deliveryRecords = DeliveryHistory.add(
+                    DeliveryRecord(id: result.id, certName: certName,
+                                   createdAt: Date(), installURL: result.installUrl))
+            } catch {
+                uploadError = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            }
+            isUploadingDelivery = false
+        }
+    }
+
+    private func checkStatus(record: DeliveryRecord) {
+        guard let key = SellerKey.current else {
+            statusErrors[record.id] = "尚未解鎖賣家模式。"
+            return
+        }
+        statusLoadingIDs.insert(record.id)
+        statusErrors[record.id] = nil
+        Task {
+            do {
+                recordStatuses[record.id] = try await InstallWorker.status(id: record.id, key: key)
+            } catch {
+                statusErrors[record.id] = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+            }
+            statusLoadingIDs.remove(record.id)
         }
     }
 
