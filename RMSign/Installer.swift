@@ -60,7 +60,7 @@ final class Installer: ObservableObject {
         errorText = nil
         installPageURL = nil
         targetTitle = target.title
-        statusText = "準備安裝中…"
+        statusText = L("準備安裝中…")
         showInstallSheet = true
 
         Task {
@@ -78,7 +78,7 @@ final class Installer: ObservableObject {
     func stop() {
         server.stop()
         installPageURL = nil
-        statusText = "安裝伺服器已停止。"
+        statusText = L("安裝伺服器已停止。")
     }
 
     private func prepare(target: InstallTarget) async throws {
@@ -101,7 +101,7 @@ final class Installer: ObservableObject {
             throw InstallerError.invalidRelay(relayString)
         }
 
-        statusText = "啟動本機安裝伺服器中…"
+        statusText = L("啟動本機安裝伺服器中…")
         let endpoint = try await server.start(ipaURL: target.ipaURL)
 
         let manifestURL = Self.manifestURL(relayURL: relayURL,
@@ -109,15 +109,15 @@ final class Installer: ObservableObject {
                                            version: version,
                                            title: title,
                                            localIPAURL: endpoint.ipaURL)
-        statusText = "連接安裝中繼伺服器中…"
+        statusText = L("連接安裝中繼伺服器中…")
         try await Self.checkRelay(manifestURL: manifestURL)
 
         let itmsURL = Self.itmsServicesURL(manifestURL: manifestURL)
         server.setInstallPage(html: Self.installPageHTML(itmsURL: itmsURL, title: title))
         installPageURL = endpoint.installPageURL
         statusText = endpoint.isLoopbackFallback
-            ? "取不到區網 IP，先用 127.0.0.1 嘗試。若沒有跳出安裝提示，請連上 Wi-Fi 後重試，並允許「本地網路」權限。"
-            : "即將跳出系統安裝提示，請按「安裝」。安裝期間不要關閉 App，也不要切換 Wi-Fi。"
+            ? L("取不到區網 IP，先用 127.0.0.1 嘗試。若沒有跳出安裝提示，請連上 Wi-Fi 後重試，並允許「本地網路」權限。")
+            : L("即將跳出系統安裝提示，請按「安裝」。安裝期間不要關閉 App，也不要切換 Wi-Fi。")
     }
 
     // MARK: - URL 組裝
@@ -223,15 +223,15 @@ enum InstallerError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingBundleID:
-            return "讀不到這個 IPA 的 Bundle ID，無法產生安裝清單。請重新簽名一次再安裝。"
+            return L("讀不到這個 IPA 的 Bundle ID，無法產生安裝清單。請重新簽名一次再安裝。")
         case .ipaMissing:
-            return "找不到已簽名的 IPA 檔案，可能已被刪除，請重新簽名。"
+            return L("找不到已簽名的 IPA 檔案，可能已被刪除，請重新簽名。")
         case .invalidRelay(let value):
-            return "安裝中繼伺服器網址不正確（需 https:// 開頭）：\(value) 請到「設定」檢查。"
+            return L("安裝中繼伺服器網址不正確（需 https:// 開頭）：%@ 請到「設定」檢查。", String(describing: (value)))
         case .relayUnreachable(let detail):
-            return "安裝中繼伺服器連不上：\(detail) 請確認網路正常，且中繼 Worker 已部署（設定頁可改網址）。"
+            return L("安裝中繼伺服器連不上：%@ 請確認網路正常，且中繼 Worker 已部署（設定頁可改網址）。", String(describing: (detail)))
         case .relayBadResponse(let code):
-            return "安裝中繼伺服器回應異常（HTTP \(code)）。中繼可能尚未部署，或網址設定錯誤，請到「設定」檢查。"
+            return L("安裝中繼伺服器回應異常（HTTP %@）。中繼可能尚未部署，或網址設定錯誤，請到「設定」檢查。", String(describing: (code)))
         }
     }
 }
@@ -305,8 +305,8 @@ struct InstallSheetView: View {
                 AppBackground()
                 ScrollView {
                     VStack(spacing: 16) {
-                        HeaderCard(title: installer.targetTitle.isEmpty ? "安裝到桌面" : "安裝「\(installer.targetTitle)」",
-                                   subtitle: "簽好的 IPA 直接裝到這台裝置，跟全能簽一樣。IPA 只在本機傳輸，不上傳。",
+                        HeaderCard(title: installer.targetTitle.isEmpty ? L("安裝到桌面") : L("安裝「%@」", String(describing: (installer.targetTitle))),
+                                   subtitle: L("簽好的 IPA 直接裝到這台裝置，跟全能簽一樣。IPA 只在本機傳輸，不上傳。"),
                                    icon: "arrow.down.app.fill")
 
                         GlassCard {
@@ -322,7 +322,7 @@ struct InstallSheetView: View {
                                         .foregroundStyle(.red)
                                         .fixedSize(horizontal: false, vertical: true)
                                 } else {
-                                    Label(installer.statusText.isEmpty ? "等待系統安裝提示…" : installer.statusText,
+                                    Label(installer.statusText.isEmpty ? L("等待系統安裝提示…") : installer.statusText,
                                           systemImage: "info.circle.fill")
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
@@ -339,18 +339,18 @@ struct InstallSheetView: View {
                                         )
                                 }
 
-                                Text("步驟：跳出系統提示時按「安裝」→ 回到桌面看安裝進度。安裝期間不要關閉 RM 簽名、不要切換 Wi-Fi；若提示無法安裝，通常是證書描述檔沒有包含這台裝置，或證書已被撤銷。")
+                                Text(L("步驟：跳出系統提示時按「安裝」→ 回到桌面看安裝進度。安裝期間不要關閉 RM 簽名、不要切換 Wi-Fi；若提示無法安裝，通常是證書描述檔沒有包含這台裝置，或證書已被撤銷。"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
 
-                        SecondaryButton(title: "停止安裝伺服器", icon: "stop.circle.fill") {
+                        SecondaryButton(title: L("停止安裝伺服器"), icon: "stop.circle.fill") {
                             installer.stop()
                             dismiss()
                         }
-                        Text("關閉這個畫面不會停止安裝下載；伺服器會在 10 分鐘後自動停止。")
+                        Text(L("關閉這個畫面不會停止安裝下載；伺服器會在 10 分鐘後自動停止。"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -358,11 +358,11 @@ struct InstallSheetView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle("直接安裝")
+            .navigationTitle(L("直接安裝"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("關閉") { dismiss() }
+                    Button(L("關閉")) { dismiss() }
                 }
             }
         }

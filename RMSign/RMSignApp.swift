@@ -23,16 +23,16 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             SignHomeView()
-                .tabItem { Label("簽名", systemImage: "signature") }
+                .tabItem { Label(L("簽名"), systemImage: "signature") }
                 .tag(0)
             CertificatesView()
-                .tabItem { Label("證書", systemImage: "checkmark.shield.fill") }
+                .tabItem { Label(L("證書"), systemImage: "checkmark.shield.fill") }
                 .tag(1)
             SignedView()
-                .tabItem { Label("已簽名", systemImage: "checkmark.seal.fill") }
+                .tabItem { Label(L("已簽名"), systemImage: "checkmark.seal.fill") }
                 .tag(2)
             SettingsView()
-                .tabItem { Label("設定", systemImage: "gearshape.fill") }
+                .tabItem { Label(L("設定"), systemImage: "gearshape.fill") }
                 .tag(3)
         }
         .tint(Color.primary)

@@ -59,7 +59,7 @@ enum SigningEngine {
         let workDir = try makeTempDir(prefix: "inspect")
         defer { try? fm.removeItem(at: workDir) }
         guard let archive = Archive(url: ipaURL, accessMode: .read) else {
-            throw RMSignError.unzipFailed("無法開啟 IPA（zip）檔案。")
+            throw RMSignError.unzipFailed(L("無法開啟 IPA（zip）檔案。"))
         }
         var appDirName: String?
         for entry in archive {
@@ -95,8 +95,8 @@ enum SigningEngine {
         let fm = FileManager.default
         clearLog()
         let ipaSize = (try? fm.attributesOfItem(atPath: ipaURL.path)[.size] as? Int64) ?? -1
-        log("開始簽名：\(ipaURL.lastPathComponent)（\(ipaSize) bytes）")
-        log("自訂名稱=\(customName) BundleID=\(customBundleID) 版本=\(customVersion)")
+        log(L("開始簽名：%@（%@ bytes）", String(describing: (ipaURL.lastPathComponent)), String(describing: (ipaSize))))
+        log(L("自訂名稱=%@ BundleID=%@ 版本=%@", String(describing: (customName)), String(describing: (customBundleID)), String(describing: (customVersion))))
         let p12URL = FileLayout.p12URL(id: certificate.id)
         let provisionURL = FileLayout.provisionURL(id: certificate.id)
         guard fm.fileExists(atPath: p12URL.path), fm.fileExists(atPath: provisionURL.path) else {
@@ -107,11 +107,11 @@ enum SigningEngine {
         let workDir = try makeTempDir(prefix: "sign")
         defer { try? fm.removeItem(at: workDir) }
 
-        log("解壓 IPA 中"); progress("解壓 IPA 中…")
+        log(L("解壓 IPA 中")); progress(L("解壓 IPA 中…"))
         let appURL = try extractAppBundle(ipaURL: ipaURL, into: workDir)
-        log("解壓完成：\(appURL.lastPathComponent)")
+        log(L("解壓完成：%@", String(describing: (appURL.lastPathComponent))))
         let originalInfo = try readAppInfo(appURL: appURL)
-        log("App 資訊：\(originalInfo.displayName) \(originalInfo.bundleID) \(originalInfo.version)")
+        log(L("App 資訊：%@ %@ %@", String(describing: (originalInfo.displayName)), String(describing: (originalInfo.bundleID)), String(describing: (originalInfo.version))))
 
 
         // 照 Feather 的呼叫方式：名稱/BundleID/版本自己改 Info.plist，
@@ -126,7 +126,7 @@ enum SigningEngine {
             let item = appURL.appendingPathComponent(sub)
             if fm.fileExists(atPath: item.path) {
                 try? fm.removeItem(at: item)
-                log("已移除舊 \(sub)")
+                log(L("已移除舊 %@", String(describing: (sub))))
             }
         }
         // 刪巢狀 _CodeSignature（Frameworks 內殘留舊簽名會干擾重簽）
@@ -151,8 +151,8 @@ enum SigningEngine {
         }
         // arm64e slice 修正（Feather 無條件執行）：主執行檔與 Frameworks 內 Mach-O
         fixupARM64eSlices(appURL: appURL)
-        log("呼叫 Zsign 簽名")
-        progress("簽名中…（大型 App 可能需要一點時間）")
+        log(L("呼叫 Zsign 簽名"))
+        progress(L("簽名中…（大型 App 可能需要一點時間）"))
         var completionOK: Bool?
         let ok = Zsign.sign(appPath: appURL.path,
                             provisionPath: provisionURL.path,
@@ -162,12 +162,12 @@ enum SigningEngine {
                             removeProvision: true) { success in // 此參數語意為「保留描述檔」
             completionOK = success
         }
-        log("Zsign 回傳：\(ok)，completion：\(String(describing: completionOK))")
+        log(L("Zsign 回傳：%@，completion：%@", String(describing: (ok)), String(describing: (String(describing: completionOK)))))
         guard ok else {
-            throw RMSignError.signFailed("Zsign 回傳失敗。")
+            throw RMSignError.signFailed(L("Zsign 回傳失敗。"))
         }
 
-        log("打包中"); progress("打包已簽名 IPA 中…")
+        log(L("打包中")); progress(L("打包已簽名 IPA 中…"))
         FileLayout.ensureDirectories()
         let outputName = options.outputFileName.isEmpty
             ? FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
@@ -182,7 +182,7 @@ enum SigningEngine {
         } catch {
             throw RMSignError.zipFailed(error.localizedDescription)
         }
-        log("完成：\(destination.lastPathComponent)"); progress("完成")
+        log(L("完成：%@", String(describing: (destination.lastPathComponent)))); progress(L("完成"))
         return destination
     }
 
@@ -217,7 +217,7 @@ enum SigningEngine {
         let meta = BundledCertMeta(name: name, password: password)
         let data = try JSONEncoder().encode(meta)
         try data.write(to: dir.appendingPathComponent("cert.json"), options: .atomic)
-        log("已內建證書到 BundledCert/（客人交付版）")
+        log(L("已內建證書到 BundledCert/（客人交付版）"))
     }
 
     // MARK: - 內部工具
@@ -231,7 +231,7 @@ enum SigningEngine {
             || options.removeDeviceLimit else { return }
         let plistURL = appURL.appendingPathComponent("Info.plist")
         guard var dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
-            throw RMSignError.invalidIPA(".app 內沒有可讀的 Info.plist。")
+            throw RMSignError.invalidIPA(L(".app 內沒有可讀的 Info.plist。"))
         }
         if !customName.isEmpty {
             dict["CFBundleDisplayName"] = customName
@@ -242,19 +242,19 @@ enum SigningEngine {
         if options.fileSharingEnabled {
             dict["UIFileSharingEnabled"] = true
             dict["LSSupportsOpeningDocumentsInPlace"] = true
-            log("已開啟檔案訪問")
+            log(L("已開啟檔案訪問"))
         }
         if !options.customMinimumOS.isEmpty {
             dict["MinimumOSVersion"] = options.customMinimumOS
-            log("最低版本改為 \(options.customMinimumOS)")
+            log(L("最低版本改為 %@", String(describing: (options.customMinimumOS))))
         }
         if options.removeDeviceLimit {
             dict.removeValue(forKey: "UISupportedDevices")
-            log("已移除裝置限制")
+            log(L("已移除裝置限制"))
         }
         let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
         try data.write(to: plistURL)
-        log("Info.plist 已修改")
+        log(L("Info.plist 已修改"))
     }
 
     /// 自訂 App 圖示：中心裁切成正方形、縮放成多尺寸 PNG 寫入 .app 根目錄，
@@ -263,7 +263,7 @@ enum SigningEngine {
     /// Assets.car 本身不刪（裡面可能還有其他素材），只移除圖示引用。
     private static func applyCustomIcon(_ imageData: Data, into appURL: URL) throws {
         guard let source = UIImage(data: imageData) else {
-            throw RMSignError.signFailed("自訂圖示圖片無法讀取，請換一張圖片。")
+            throw RMSignError.signFailed(L("自訂圖示圖片無法讀取，請換一張圖片。"))
         }
         let fm = FileManager.default
         // (檔名不含副檔名, 像素邊長)：iPhone 60pt@2x/@3x、iPad 76pt@2x、83.5pt@2x、行銷 1024
@@ -276,14 +276,14 @@ enum SigningEngine {
         ]
         for variant in variants {
             guard let png = resizedIconPNG(source, pixels: variant.pixels) else {
-                throw RMSignError.signFailed("自訂圖示產生失敗，請換一張圖片。")
+                throw RMSignError.signFailed(L("自訂圖示產生失敗，請換一張圖片。"))
             }
             try png.write(to: appURL.appendingPathComponent(variant.name + ".png"), options: .atomic)
         }
 
         let plistURL = appURL.appendingPathComponent("Info.plist")
         guard var dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
-            throw RMSignError.invalidIPA(".app 內沒有可讀的 Info.plist。")
+            throw RMSignError.invalidIPA(L(".app 內沒有可讀的 Info.plist。"))
         }
         // 先收集舊圖示檔名，更新引用後刪除
         var oldIconNames = Set<String>()
@@ -332,7 +332,7 @@ enum SigningEngine {
                 try? fm.removeItem(at: fileURL)
             }
         }
-        log("已套用自訂圖示")
+        log(L("已套用自訂圖示"))
     }
 
     /// 中心裁切正方形後縮放到指定像素，輸出不透明 PNG（透明處填白，App 圖示不可有 alpha）
@@ -365,7 +365,7 @@ enum SigningEngine {
               let xmlData = String(text[start.lowerBound..<end.upperBound]).data(using: .isoLatin1),
               let plist = try PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any],
               var entitlements = plist["Entitlements"] as? [String: Any] else {
-            throw RMSignError.invalidIPA("描述檔解析失敗，無法產生 entitlements。")
+            throw RMSignError.invalidIPA(L("描述檔解析失敗，無法產生 entitlements。"))
         }
         let teamID = (plist["TeamIdentifier"] as? [String])?.first ?? ""
         if !teamID.isEmpty {
@@ -416,7 +416,7 @@ enum SigningEngine {
                         var newSubtype = (cpuSubtype | 0x80000000).bigEndian
                         try? handle.seek(toOffset: entryOffset + 4)
                         try? handle.write(contentsOf: Data(bytes: &newSubtype, count: 4))
-                        log("arm64e 修正：\(fileURL.lastPathComponent)")
+                        log(L("arm64e 修正：%@", String(describing: (fileURL.lastPathComponent))))
                     }
                 }
             } else if magic == 0xFEEDFACF { // thin 64-bit, little-endian
@@ -428,7 +428,7 @@ enum SigningEngine {
                     var newSubtype = cpuSubtype | 0x80000000
                     try? handle.seek(toOffset: 8)
                     try? handle.write(contentsOf: Data(bytes: &newSubtype, count: 4))
-                    log("arm64e 修正：\(fileURL.lastPathComponent)")
+                    log(L("arm64e 修正：%@", String(describing: (fileURL.lastPathComponent))))
                 }
             }
         }
@@ -450,7 +450,7 @@ enum SigningEngine {
             }
             if changed, let data = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) {
                 try? data.write(to: fileURL)
-                log("擴展識別碼已改寫：\(fileURL.deletingLastPathComponent().lastPathComponent)")
+                log(L("擴展識別碼已改寫：%@", String(describing: (fileURL.deletingLastPathComponent().lastPathComponent))))
             }
         }
     }
@@ -465,7 +465,7 @@ enum SigningEngine {
         let plistURL = appURL.appendingPathComponent("Info.plist")
         guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any],
               let executableName = dict["CFBundleExecutable"] as? String else {
-            throw RMSignError.invalidIPA("找不到主執行檔名稱，無法注入 dylib。")
+            throw RMSignError.invalidIPA(L("找不到主執行檔名稱，無法注入 dylib。"))
         }
         let executableURL = appURL.appendingPathComponent(executableName)
         for source in dylibURLs {
@@ -475,7 +475,7 @@ enum SigningEngine {
             rewriteSubstratePath(in: destination)
             try insertLoadDylibCommand(into: executableURL,
                                        dylibPath: "@executable_path/\(source.lastPathComponent)")
-            log("已注入 dylib：\(source.lastPathComponent)")
+            log(L("已注入 dylib：%@", String(describing: (source.lastPathComponent))))
         }
     }
 
@@ -496,7 +496,7 @@ enum SigningEngine {
         }
         if replaced {
             try? data.write(to: fileURL)
-            log("已改寫 CydiaSubstrate 路徑：\(fileURL.lastPathComponent)")
+            log(L("已改寫 CydiaSubstrate 路徑：%@", String(describing: (fileURL.lastPathComponent))))
         }
     }
 
@@ -504,7 +504,7 @@ enum SigningEngine {
     /// 利用 header 後的 padding 空間；空間不足時拋錯，不硬寫。
     private static func insertLoadDylibCommand(into executableURL: URL, dylibPath: String) throws {
         var data = try Data(contentsOf: executableURL)
-        guard data.count >= 4 else { throw RMSignError.signFailed("主執行檔不是有效的 Mach-O。") }
+        guard data.count >= 4 else { throw RMSignError.signFailed(L("主執行檔不是有效的 Mach-O。")) }
         let magic = data.withUnsafeBytes { $0.load(as: UInt32.self) }
         var sliceOffsets: [Int] = []
         if magic == 0xBEBAFECA { // fat, big-endian
@@ -518,7 +518,7 @@ enum SigningEngine {
         } else if magic == 0xFEEDFACF { // thin 64-bit
             sliceOffsets = [0]
         } else {
-            throw RMSignError.signFailed("主執行檔不是 64-bit Mach-O，無法注入 dylib。")
+            throw RMSignError.signFailed(L("主執行檔不是 64-bit Mach-O，無法注入 dylib。"))
         }
         for slice in sliceOffsets {
             try insertLoadCommand(in: &data, sliceOffset: slice, dylibPath: dylibPath)
@@ -529,7 +529,7 @@ enum SigningEngine {
     private static func insertLoadCommand(in data: inout Data, sliceOffset: Int, dylibPath: String) throws {
         let headerSize = 32 // mach_header_64
         guard sliceOffset + headerSize <= data.count else {
-            throw RMSignError.signFailed("Mach-O header 不完整。")
+            throw RMSignError.signFailed(L("Mach-O header 不完整。"))
         }
         func read32(_ offset: Int) -> UInt32 {
             data.withUnsafeBytes { $0.load(fromByteOffset: offset, as: UInt32.self) }
@@ -543,10 +543,10 @@ enum SigningEngine {
         // 已有相同路徑的 load command 就不重複插入
         let commandsStart = sliceOffset + headerSize
         let commandsEnd = commandsStart + sizeofcmds
-        guard commandsEnd <= data.count else { throw RMSignError.signFailed("Mach-O load commands 超出檔案範圍。") }
+        guard commandsEnd <= data.count else { throw RMSignError.signFailed(L("Mach-O load commands 超出檔案範圍。")) }
         if let pathData = dylibPath.data(using: .utf8),
            data.range(of: pathData, in: commandsStart..<commandsEnd) != nil {
-            log("dylib 已存在於 load commands，略過：\(dylibPath)")
+            log(L("dylib 已存在於 load commands，略過：%@", String(describing: (dylibPath))))
             return
         }
         let pathBytes = Array(dylibPath.utf8) + [0]
@@ -554,7 +554,7 @@ enum SigningEngine {
         // header 後 padding 必須全為 0 且足夠放新 command
         guard commandsEnd + cmdSize <= data.count,
               data[commandsEnd..<commandsEnd + cmdSize].allSatisfy({ $0 == 0 }) else {
-            throw RMSignError.signFailed("主執行檔沒有足夠空間插入 dylib 連結。")
+            throw RMSignError.signFailed(L("主執行檔沒有足夠空間插入 dylib 連結。"))
         }
         var command = Data()
         for value: UInt32 in [0xC, UInt32(cmdSize), 24, 2, 0, 0] { // LC_LOAD_DYLIB
@@ -574,7 +574,7 @@ enum SigningEngine {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
-            throw RMSignError.invalidIPA("建立暫存目錄失敗：\(error.localizedDescription)")
+            throw RMSignError.invalidIPA(L("建立暫存目錄失敗：%@", String(describing: (error.localizedDescription))))
         }
         return dir
     }
@@ -583,19 +583,19 @@ enum SigningEngine {
     private static func extractAppBundle(ipaURL: URL, into workDir: URL) throws -> URL {
         let fm = FileManager.default
         guard fm.fileExists(atPath: ipaURL.path) else {
-            throw RMSignError.invalidIPA("找不到 IPA 檔案，可能已被刪除。")
+            throw RMSignError.invalidIPA(L("找不到 IPA 檔案，可能已被刪除。"))
         }
         do {
             // 照 Feather 用 Zip 函式庫解壓（保留執行權限，ZIPFoundation 會遺失，
             // 2026-12-14 實測「無法驗證完整性」）。
             Zip.addCustomFileExtension("ipa")
             try Zip.unzipFile(ipaURL, destination: workDir, overwrite: true, password: nil, progress: nil)
-            log("Zip 解壓完成")
+            log(L("Zip 解壓完成"))
         } catch let error as RMSignError {
-            log("解壓失敗：\(error.localizedDescription)")
+            log(L("解壓失敗：%@", String(describing: (error.localizedDescription))))
             throw error
         } catch {
-            log("解壓失敗：\(error.localizedDescription)")
+            log(L("解壓失敗：%@", String(describing: (error.localizedDescription))))
             throw RMSignError.unzipFailed(error.localizedDescription)
         }
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
@@ -611,7 +611,7 @@ enum SigningEngine {
     private static func readAppInfo(appURL: URL) throws -> AppBundleInfo {
         let plistURL = appURL.appendingPathComponent("Info.plist")
         guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
-            throw RMSignError.invalidIPA(".app 內沒有可讀的 Info.plist。")
+            throw RMSignError.invalidIPA(L(".app 內沒有可讀的 Info.plist。"))
         }
         let displayName = (dict["CFBundleDisplayName"] as? String)
             ?? (dict["CFBundleName"] as? String)

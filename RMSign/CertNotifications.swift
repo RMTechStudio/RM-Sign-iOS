@@ -26,8 +26,8 @@ enum CertNotifications {
                     components.minute = 0
                     guard let fireDate = calendar.date(from: components), fireDate > Date() else { continue }
                     let content = UNMutableNotificationContent()
-                    content.title = "證書即將到期"
-                    content.body = "「\(cert.name)」將於 \(days) 天後到期（\(expiration.formatted(date: .abbreviated, time: .omitted))），請提前續約以免 App 無法開啟。"
+                    content.title = L("證書即將到期")
+                    content.body = L("「%@」將於 %@ 天後到期（%@），請提前續約以免 App 無法開啟。", String(describing: (cert.name)), String(describing: (days)), String(describing: (expiration.formatted(date: .abbreviated, time: .omitted))))
                     content.sound = .default
                     let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
                     let request = UNNotificationRequest(identifier: "\(expiryPrefix)\(cert.id.uuidString)-\(days)",
@@ -46,8 +46,8 @@ enum CertNotifications {
            Calendar.current.isDateInToday(last) { return }
         defaults.set(Date(), forKey: key)
         let content = UNMutableNotificationContent()
-        content.title = "證書狀態異常"
-        content.body = "「\(cert.name)」狀態異常，請聯絡客服確認。"
+        content.title = L("證書狀態異常")
+        content.body = L("「%@」狀態異常，請聯絡客服確認。", String(describing: (cert.name)))
         content.sound = .default
         let request = UNNotificationRequest(identifier: "\(statusPrefix)\(cert.id.uuidString)",
                                             content: content, trigger: nil)

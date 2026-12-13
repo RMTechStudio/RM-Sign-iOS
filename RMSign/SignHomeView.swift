@@ -37,7 +37,7 @@ final class SigningViewModel: ObservableObject {
         selectionGeneration += 1
         let generation = selectionGeneration
         isInspecting = true
-        stageText = "讀取 IPA 資訊中…"
+        stageText = L("讀取 IPA 資訊中…")
         Task {
             do {
                 let info = try await Task.detached(priority: .userInitiated) {
@@ -69,11 +69,11 @@ final class SigningViewModel: ObservableObject {
 
     func startSigning(store: Store) {
         guard let ipaURL = selectedIPAURL, let info = appInfo else {
-            errorText = "請先選擇 IPA 檔案。"
+            errorText = L("請先選擇 IPA 檔案。")
             return
         }
         guard let cert = selectedCertificate(store: store) else {
-            errorText = "尚未匯入證書，請先到「證書」分頁匯入 p12 + 描述檔。"
+            errorText = L("尚未匯入證書，請先到「證書」分頁匯入 p12 + 描述檔。")
             return
         }
         guard let password = store.password(for: cert) else {
@@ -100,7 +100,7 @@ final class SigningViewModel: ObservableObject {
         errorText = nil
         resultURL = nil
         resultInfo = nil
-        stageText = "準備中…"
+        stageText = L("準備中…")
         Task {
             do {
                 let output = try await Task.detached(priority: .userInitiated) { [weak self] in
@@ -123,7 +123,7 @@ final class SigningViewModel: ObservableObject {
                     minimumOS: info.minimumOS,
                     iconData: customIconData ?? info.iconData
                 )
-                stageText = "簽名完成"
+                stageText = L("簽名完成")
                 store.refreshFiles()
             } catch {
                 errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -149,8 +149,8 @@ struct SignHomeView: View {
                 AppBackground()
                 ScrollView {
                     VStack(spacing: 16) {
-                        HeaderCard(title: "RM 簽名",
-                                   subtitle: "用你自己的 p12 證書 + 描述檔，在手機上簽 IPA。證書與密碼只存本機，不上傳。",
+                        HeaderCard(title: L("RM 簽名"),
+                                   subtitle: L("用你自己的 p12 證書 + 描述檔，在手機上簽 IPA。證書與密碼只存本機，不上傳。"),
                                    icon: "signature")
                         statsRow
                         stepsCard
@@ -162,7 +162,7 @@ struct SignHomeView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle("簽名")
+            .navigationTitle(L("簽名"))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showIPAImporter) {
                 DocumentPicker(isPresented: $showIPAImporter) { url in
@@ -175,7 +175,7 @@ struct SignHomeView: View {
                     if url.pathExtension.lowercased() == "dylib" {
                         vm.injectDylibURLs.append(url)
                     } else {
-                        vm.errorText = "請選擇 .dylib 檔案。"
+                        vm.errorText = L("請選擇 .dylib 檔案。")
                     }
                 }
                 .ignoresSafeArea()
@@ -202,32 +202,32 @@ struct SignHomeView: View {
 
     private var statsRow: some View {
         HStack(spacing: 12) {
-            KPIView(label: "證書", value: "\(store.certificates.count) 組",
-                    note: store.defaultCertificate.map { "預設：\($0.name)" } ?? "尚未匯入",
+            KPIView(label: L("證書"), value: L("%@ 組", String(describing: (store.certificates.count))),
+                    note: store.defaultCertificate.map { L("預設：%@", String(describing: ($0.name))) } ?? L("尚未匯入"),
                     icon: "checkmark.shield.fill")
-            KPIView(label: "已簽名", value: "\(store.signedIPAs.count) 個",
-                    note: store.signedIPAs.first.map { "最新：\($0.name)" } ?? "還沒有簽名紀錄",
+            KPIView(label: L("已簽名"), value: L("%@ 個", String(describing: (store.signedIPAs.count))),
+                    note: store.signedIPAs.first.map { L("最新：%@", String(describing: ($0.name))) } ?? L("還沒有簽名紀錄"),
                     icon: "checkmark.seal.fill")
-            KPIView(label: "證書到期", value: expiryValue,
-                    note: store.defaultCertificate?.expirationText ?? "匯入證書後顯示",
+            KPIView(label: L("證書到期"), value: expiryValue,
+                    note: store.defaultCertificate?.expirationText ?? L("匯入證書後顯示"),
                     icon: "calendar.badge.clock")
         }
     }
 
     private var expiryValue: String {
         guard let days = store.defaultCertificate?.daysUntilExpiration else { return "—" }
-        if days < 0 { return "已過期" }
-        return "剩 \(days) 天"
+        if days < 0 { return L("已過期") }
+        return L("剩 %@ 天", String(describing: (days)))
     }
 
     private var stepsCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(text: "使用步驟")
-                stepRow(number: 1, text: "到「證書」分頁匯入 p12 + mobileprovision 並輸入密碼")
-                stepRow(number: 2, text: "在下方選擇 IPA，確認 App 資訊與要用的證書")
-                stepRow(number: 3, text: "按「開始簽名」，等解壓 → 簽名 → 打包完成")
-                stepRow(number: 4, text: "按「安裝到桌面」，跳出系統提示時按「安裝」就裝好了")
+                SectionTitle(text: L("使用步驟"))
+                stepRow(number: 1, text: L("到「證書」分頁匯入 p12 + mobileprovision 並輸入密碼"))
+                stepRow(number: 2, text: L("在下方選擇 IPA，確認 App 資訊與要用的證書"))
+                stepRow(number: 3, text: L("按「開始簽名」，等解壓 → 簽名 → 打包完成"))
+                stepRow(number: 4, text: L("按「安裝到桌面」，跳出系統提示時按「安裝」就裝好了"))
             }
         }
     }
@@ -247,10 +247,10 @@ struct SignHomeView: View {
     private var signCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 14) {
-                SectionTitle(text: "簽名 IPA")
+                SectionTitle(text: L("簽名 IPA"))
 
                 HStack(spacing: 10) {
-                    SecondaryButton(title: "選擇 IPA 檔案", icon: "doc.badge.plus") {
+                    SecondaryButton(title: L("選擇 IPA 檔案"), icon: "doc.badge.plus") {
                         showIPAImporter = true
                     }
                     if !store.importedIPAs.isEmpty {
@@ -261,7 +261,7 @@ struct SignHomeView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "tray.full.fill")
-                                Text("已匯入").font(.subheadline.bold())
+                                Text(L("已匯入")).font(.subheadline.bold())
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -286,7 +286,7 @@ struct SignHomeView: View {
                     bundleWarning
                     advancedOptions
                 } else if !vm.isInspecting {
-                    Text("尚未選擇 IPA。選好後這裡會顯示 App 名稱、Bundle ID、版本與圖示。")
+                    Text(L("尚未選擇 IPA。選好後這裡會顯示 App 名稱、Bundle ID、版本與圖示。"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -314,14 +314,14 @@ struct SignHomeView: View {
                     .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
 
-                PrimaryButton(title: vm.isSigning ? "簽名中…" : "開始簽名",
+                PrimaryButton(title: vm.isSigning ? L("簽名中…") : L("開始簽名"),
                               icon: "signature",
                               disabled: vm.isSigning || vm.isInspecting || vm.appInfo == nil || store.certificates.isEmpty) {
                     vm.startSigning(store: store)
                 }
 
                 if store.certificates.isEmpty {
-                    Text("尚未匯入任何證書，請先到「證書」分頁匯入 p12 + 描述檔。")
+                    Text(L("尚未匯入任何證書，請先到「證書」分頁匯入 p12 + 描述檔。"))
                         .font(.caption)
                         .foregroundStyle(Color.orange)
                 }
@@ -335,10 +335,10 @@ struct SignHomeView: View {
 
                 if let result = vm.resultURL {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("簽名完成：\(result.lastPathComponent)", systemImage: "checkmark.circle.fill")
+                        Label(L("簽名完成：%@", String(describing: (result.lastPathComponent))), systemImage: "checkmark.circle.fill")
                             .font(.subheadline.bold())
                             .foregroundStyle(.green)
-                        PrimaryButton(title: "安裝到桌面", icon: "arrow.down.app.fill") {
+                        PrimaryButton(title: L("安裝到桌面"), icon: "arrow.down.app.fill") {
                             let info = vm.resultInfo
                             installer.install(target: InstallTarget(
                                 ipaURL: result,
@@ -350,7 +350,7 @@ struct SignHomeView: View {
                         ShareLink(item: result) {
                             HStack(spacing: 8) {
                                 Image(systemName: "square.and.arrow.up")
-                                Text("分享 / 匯出 IPA").font(.subheadline.bold())
+                                Text(L("分享 / 匯出 IPA")).font(.subheadline.bold())
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -361,7 +361,7 @@ struct SignHomeView: View {
                                     .strokeBorder(Theme.border, lineWidth: 1)
                             )
                         }
-                        Text("按「安裝到桌面」會跳系統安裝提示，裝好就出現在桌面。檔案也存在「已簽名」分頁，之後可隨時再安裝或匯出。")
+                        Text(L("按「安裝到桌面」會跳系統安裝提示，裝好就出現在桌面。檔案也存在「已簽名」分頁，之後可隨時再安裝或匯出。"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -388,7 +388,7 @@ struct SignHomeView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(info.displayName).font(.headline)
                 Text(info.bundleID).font(.caption).foregroundStyle(.secondary)
-                Text("版本 \(info.version)（\(info.build)）· 最低 iOS \(info.minimumOS.isEmpty ? "未知" : info.minimumOS)")
+                Text(L("版本 %@（%@）· 最低 iOS %@", String(describing: (info.version)), String(describing: (info.build)), String(describing: (info.minimumOS.isEmpty ? L("未知") : info.minimumOS))))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let url = vm.selectedIPAURL {
@@ -401,20 +401,20 @@ struct SignHomeView: View {
 
     private var certificatePicker: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("使用證書").font(.caption).foregroundStyle(.secondary)
+            Text(L("使用證書")).font(.caption).foregroundStyle(.secondary)
             if store.certificates.isEmpty {
-                Text("尚無證書").font(.subheadline).foregroundStyle(.secondary)
+                Text(L("尚無證書")).font(.subheadline).foregroundStyle(.secondary)
             } else {
-                Picker("使用證書", selection: $vm.selectedCertificateID) {
+                Picker(L("使用證書"), selection: $vm.selectedCertificateID) {
                     ForEach(store.certificates) { cert in
-                        Text(cert.isDefault ? "\(cert.name)（預設）" : cert.name)
+                        Text(cert.isDefault ? L("%@（預設）", String(describing: (cert.name))) : cert.name)
                             .tag(Optional(cert.id))
                     }
                 }
                 .pickerStyle(.menu)
                 .tint(Color.primary)
                 if let cert = vm.selectedCertificate(store: store) {
-                    Text("描述檔 Bundle ID 樣式：\(cert.bundleIDPattern.isEmpty ? "未知" : cert.bundleIDPattern) · \(cert.expirationText)")
+                    Text(L("描述檔 Bundle ID 樣式：%@ · %@", String(describing: (cert.bundleIDPattern.isEmpty ? L("未知") : cert.bundleIDPattern)), String(describing: (cert.expirationText))))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -424,10 +424,10 @@ struct SignHomeView: View {
 
     private func editFields(info: AppBundleInfo) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            fieldRow(label: "顯示名稱", text: $vm.customName, original: info.displayName)
+            fieldRow(label: L("顯示名稱"), text: $vm.customName, original: info.displayName)
             fieldRow(label: "Bundle ID", text: $vm.customBundleID, original: info.bundleID)
-            fieldRow(label: "版本", text: $vm.customVersion, original: info.version)
-            Text("欄位已預填原值，只改你想改的；沒改的項目簽名時不會動。")
+            fieldRow(label: L("版本"), text: $vm.customVersion, original: info.version)
+            Text(L("欄位已預填原值，只改你想改的；沒改的項目簽名時不會動。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -438,7 +438,7 @@ struct SignHomeView: View {
             HStack {
                 Text(label).font(.caption).foregroundStyle(.secondary)
                 if text.wrappedValue != original {
-                    Text("已修改").font(.caption2.bold()).foregroundStyle(Color.orange)
+                    Text(L("已修改")).font(.caption2.bold()).foregroundStyle(Color.orange)
                 }
             }
             TextField(original, text: text)
@@ -455,7 +455,7 @@ struct SignHomeView: View {
     /// 因此不自動套用描述檔值、也不警告不符，只提供隨機後綴方便分身。
     @ViewBuilder
     private var bundleWarning: some View {
-        SecondaryButton(title: "Bundle ID 加隨機後綴（分身多開）", icon: "dice") {
+        SecondaryButton(title: L("Bundle ID 加隨機後綴（分身多開）"), icon: "dice") {
             let suffix = String(format: "%04d", Int.random(in: 0...9999))
             if !vm.customBundleID.isEmpty {
                 vm.customBundleID += suffix
@@ -468,12 +468,12 @@ struct SignHomeView: View {
     private var advancedOptions: some View {
         VStack(alignment: .leading, spacing: 10) {
             Divider().overlay(Color.primary.opacity(0.12))
-            Text("進階選項").font(.caption).foregroundStyle(.secondary)
-            Toggle("檔案訪問（檔案 App 可見資料夾）", isOn: $vm.fileSharingEnabled)
+            Text(L("進階選項")).font(.caption).foregroundStyle(.secondary)
+            Toggle(L("檔案訪問（檔案 App 可見資料夾）"), isOn: $vm.fileSharingEnabled)
                 .font(.subheadline)
-            Toggle("移除裝置限制", isOn: $vm.removeDeviceLimit)
+            Toggle(L("移除裝置限制"), isOn: $vm.removeDeviceLimit)
                 .font(.subheadline)
-            fieldRow(label: "最低 iOS 版本（留空不改）", text: $vm.customMinimumOS, original: "")
+            fieldRow(label: L("最低 iOS 版本（留空不改）"), text: $vm.customMinimumOS, original: "")
             HStack(spacing: 10) {
                 if let data = vm.customIconData, let image = UIImage(data: data) {
                     Image(uiImage: image)
@@ -485,7 +485,7 @@ struct SignHomeView: View {
                 PhotosPicker(selection: $iconPickerItem, matching: .images) {
                     HStack(spacing: 8) {
                         Image(systemName: "photo.on.rectangle")
-                        Text(vm.customIconData == nil ? "自訂圖示" : "換一張圖示").font(.subheadline.bold())
+                        Text(vm.customIconData == nil ? L("自訂圖示") : L("換一張圖示")).font(.subheadline.bold())
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -512,12 +512,12 @@ struct SignHomeView: View {
                        UIImage(data: data) != nil {
                         vm.customIconData = data
                     } else {
-                        vm.errorText = "這張圖片讀不到，請換一張。"
+                        vm.errorText = L("這張圖片讀不到，請換一張。")
                     }
                 }
             }
             HStack(spacing: 10) {
-                SecondaryButton(title: "加入注入 dylib", icon: "syringe") {
+                SecondaryButton(title: L("加入注入 dylib"), icon: "syringe") {
                     showDylibImporter = true
                 }
             }
@@ -533,7 +533,7 @@ struct SignHomeView: View {
                     }
                 }
             }
-            Text("進階選項預設關閉；開啟後才會修改 App。自訂圖示會換掉桌面圖示；注入 dylib 會複製進 App 並加入載入連結。")
+            Text(L("進階選項預設關閉；開啟後才會修改 App。自訂圖示會換掉桌面圖示；注入 dylib 會複製進 App 並加入載入連結。"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -542,7 +542,7 @@ struct SignHomeView: View {
     private var recentSignedCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 10) {
-                SectionTitle(text: "最近簽名")
+                SectionTitle(text: L("最近簽名"))
                 ForEach(Array(store.signedIPAs.prefix(3))) { file in
                     HStack(spacing: 10) {
                         Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
@@ -558,7 +558,7 @@ struct SignHomeView: View {
                         }
                     }
                 }
-                Text("完整清單與刪除在「已簽名」分頁。")
+                Text(L("完整清單與刪除在「已簽名」分頁。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -577,7 +577,7 @@ struct SignHomeView: View {
                 vm.errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
         case .failure(let error):
-            vm.errorText = "選擇檔案失敗：\(error.localizedDescription)"
+            vm.errorText = L("選擇檔案失敗：%@", String(describing: (error.localizedDescription)))
         }
     }
 }

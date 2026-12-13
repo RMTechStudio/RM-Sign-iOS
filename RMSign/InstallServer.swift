@@ -116,7 +116,7 @@ final class InstallServer: ObservableObject {
         sessionID += 1
         let session = sessionID
         state = .starting
-        statusText = "啟動本機安裝伺服器中…"
+        statusText = L("啟動本機安裝伺服器中…")
 
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         shared.configure(ipaURL: ipaURL, token: token)
@@ -131,8 +131,8 @@ final class InstallServer: ObservableObject {
             port = boundPort
             state = .waitingForInstall
             statusText = isLoopbackFallback
-                ? "取不到區網 IP，先用 127.0.0.1 嘗試；若安裝沒反應，請連上 Wi-Fi 後重試。"
-                : "伺服器已啟動，等待系統安裝提示…"
+                ? L("取不到區網 IP，先用 127.0.0.1 嘗試；若安裝沒反應，請連上 Wi-Fi 後重試。")
+                : L("伺服器已啟動，等待系統安裝提示…")
             beginBackgroundTask()
             scheduleAutoStop(session: session)
             return Endpoint(hostIP: hostIP ?? "127.0.0.1",
@@ -196,11 +196,11 @@ final class InstallServer: ObservableObject {
                         box.resume { continuation.resume(returning: bound) }
                     } else {
                         box.resume {
-                            continuation.resume(throwing: InstallServerError.startFailed("伺服器啟動後取不到 port。"))
+                            continuation.resume(throwing: InstallServerError.startFailed(L("伺服器啟動後取不到 port。")))
                         }
                     }
                 case .failed(let error):
-                    let message = "本機伺服器啟動失敗：\(error.localizedDescription)（可能未允許「本地網路」權限，請到設定開啟後重試）"
+                    let message = L("本機伺服器啟動失敗：%@（可能未允許「本地網路」權限，請到設定開啟後重試）", String(describing: (error.localizedDescription)))
                     if !box.resume({ continuation.resume(throwing: InstallServerError.startFailed(message)) }) {
                         Task { @MainActor in self?.noteListenerFailure(message) }
                     }
@@ -494,13 +494,13 @@ final class InstallServer: ObservableObject {
     private func noteServing() {
         guard listener != nil else { return }
         state = .serving
-        statusText = "系統正在下載 IPA 安裝中，請不要關閉 App…"
+        statusText = L("系統正在下載 IPA 安裝中，請不要關閉 App…")
     }
 
     private func noteDelivered() {
         guard listener != nil else { return }
         state = .delivered
-        statusText = "IPA 已送交系統安裝。回到桌面查看安裝進度；若圖示沒出現，請確認證書描述檔包含這台裝置。"
+        statusText = L("IPA 已送交系統安裝。回到桌面查看安裝進度；若圖示沒出現，請確認證書描述檔包含這台裝置。")
     }
 
     // MARK: - 區網 IP
@@ -534,7 +534,7 @@ enum InstallServerError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .startFailed(let message): return message
-        case .cancelled: return "安裝伺服器已停止。"
+        case .cancelled: return L("安裝伺服器已停止。")
         }
     }
 }

@@ -92,10 +92,10 @@ enum InstallWorker {
             case .http(let status, let body):
                 let detail = body.trimmingCharacters(in: .whitespacesAndNewlines)
                 return detail.isEmpty
-                    ? "伺服器回應錯誤（HTTP \(status)）"
-                    : "伺服器回應錯誤（HTTP \(status)）：\(detail)"
+                    ? L("伺服器回應錯誤（HTTP %@）", String(describing: (status)))
+                    : L("伺服器回應錯誤（HTTP %@）：%@", String(describing: (status)), String(describing: (detail)))
             case .badResponse:
-                return "伺服器回應格式不正確。"
+                return L("伺服器回應格式不正確。")
             }
         }
     }

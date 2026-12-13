@@ -15,8 +15,8 @@ enum ProvisionParser {
               let plist = try? PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil),
               let dict = plist as? [String: Any] else { return nil }
 
-        let name = dict["Name"] as? String ?? "未命名描述檔"
-        let teamName = dict["TeamName"] as? String ?? "未知團隊"
+        let name = dict["Name"] as? String ?? L("未命名描述檔")
+        let teamName = dict["TeamName"] as? String ?? L("未知團隊")
         let expiration = dict["ExpirationDate"] as? Date
 
         var pattern = ""
@@ -32,11 +32,11 @@ enum ProvisionParser {
 
         let deviceSummary: String
         if (dict["ProvisionsAllDevices"] as? Bool) == true {
-            deviceSummary = "全部裝置（企業描述檔）"
+            deviceSummary = L("全部裝置（企業描述檔）")
         } else if let devices = dict["ProvisionedDevices"] as? [String], !devices.isEmpty {
-            deviceSummary = "\(devices.count) 台指定裝置"
+            deviceSummary = L("%@ 台指定裝置", String(describing: (devices.count)))
         } else {
-            deviceSummary = "未指定裝置"
+            deviceSummary = L("未指定裝置")
         }
 
         return ProvisionInfo(name: name,
@@ -61,25 +61,25 @@ enum ProvisionParser {
             if status == errSecAuthFailed || status == errSecDecode || status == errSecPkcs12VerifyFailure {
                 throw RMSignError.p12PasswordWrong
             }
-            throw RMSignError.p12Unreadable("SecPKCS12Import 狀態碼 \(status)，請確認檔案與密碼。")
+            throw RMSignError.p12Unreadable(L("SecPKCS12Import 狀態碼 %@，請確認檔案與密碼。", String(describing: (status))))
         }
         guard let array = items as? [[String: Any]], let first = array.first else {
-            throw RMSignError.p12Unreadable("p12 內沒有可用的身分（identity）。")
+            throw RMSignError.p12Unreadable(L("p12 內沒有可用的身分（identity）。"))
         }
         guard let identityRef = first[kSecImportItemIdentity as String] else {
-            throw RMSignError.p12Unreadable("p12 內找不到憑證身分。")
+            throw RMSignError.p12Unreadable(L("p12 內找不到憑證身分。"))
         }
         // SecPKCS12Import 回傳的 identity 保證是 SecIdentity 型別
         let identity = identityRef as! SecIdentity
         var certificate: SecCertificate?
         guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess,
               let certificate else {
-            throw RMSignError.p12Unreadable("讀不到 p12 內的憑證。")
+            throw RMSignError.p12Unreadable(L("讀不到 p12 內的憑證。"))
         }
         if let summaryRef = SecCertificateCopySubjectSummary(certificate) {
             let summary = summaryRef as String
             if !summary.isEmpty { return summary }
         }
-        return "（憑證主體未知）"
+        return L("（憑證主體未知）")
     }
 }

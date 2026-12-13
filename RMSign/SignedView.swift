@@ -13,8 +13,8 @@ struct SignedView: View {
                 AppBackground()
                 ScrollView {
                     VStack(spacing: 16) {
-                        HeaderCard(title: "已簽名 IPA",
-                                   subtitle: "簽名完成的 IPA 存在 Signed 資料夾。按「安裝到桌面」直接安裝，也可以分享匯出備份。",
+                        HeaderCard(title: L("已簽名 IPA"),
+                                   subtitle: L("簽名完成的 IPA 存在 Signed 資料夾。按「安裝到桌面」直接安裝，也可以分享匯出備份。"),
                                    icon: "checkmark.seal.fill")
 
                         if let installErrorText {
@@ -26,18 +26,18 @@ struct SignedView: View {
                             }
                         }
 
-                        SectionTitle(text: "已簽名（\(store.signedIPAs.count)）")
+                        SectionTitle(text: L("已簽名（%@）", String(describing: (store.signedIPAs.count))))
                         if store.signedIPAs.isEmpty {
-                            emptyCard(text: "還沒有已簽名的 IPA。到「簽名」分頁選一個 IPA 開始簽名，完成後會出現在這裡。")
+                            emptyCard(text: L("還沒有已簽名的 IPA。到「簽名」分頁選一個 IPA 開始簽名，完成後會出現在這裡。"))
                         } else {
                             ForEach(store.signedIPAs) { file in
                                 fileCard(file, icon: "checkmark.seal.fill", iconColor: .green, showInstall: true)
                             }
                         }
 
-                        SectionTitle(text: "已匯入的 IPA（\(store.importedIPAs.count)）")
+                        SectionTitle(text: L("已匯入的 IPA（%@）", String(describing: (store.importedIPAs.count))))
                         if store.importedIPAs.isEmpty {
-                            emptyCard(text: "還沒有匯入的 IPA。在「簽名」分頁選擇 IPA 時，會自動複製一份到 Imports 資料夾，方便之後重簽。")
+                            emptyCard(text: L("還沒有匯入的 IPA。在「簽名」分頁選擇 IPA 時，會自動複製一份到 Imports 資料夾，方便之後重簽。"))
                         } else {
                             ForEach(store.importedIPAs) { file in
                                 fileCard(file, icon: "tray.full.fill", iconColor: Color.primary, showInstall: false)
@@ -45,7 +45,7 @@ struct SignedView: View {
                         }
 
                         GlassCard {
-                            Label("直接安裝提醒：請連上 Wi-Fi 並允許「本地網路」權限，跳出系統提示時按「安裝」，安裝期間不要關閉 RM 簽名。若提示無法安裝，通常是證書描述檔沒有包含這台裝置。",
+                            Label(L("直接安裝提醒：請連上 Wi-Fi 並允許「本地網路」權限，跳出系統提示時按「安裝」，安裝期間不要關閉 RM 簽名。若提示無法安裝，通常是證書描述檔沒有包含這台裝置。"),
                                   systemImage: "info.circle.fill")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -55,7 +55,7 @@ struct SignedView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle("已簽名")
+            .navigationTitle(L("已簽名"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -66,17 +66,17 @@ struct SignedView: View {
                     }
                 }
             }
-            .confirmationDialog("刪除這個檔案？",
+            .confirmationDialog(L("刪除這個檔案？"),
                                 isPresented: Binding(get: { fileToDelete != nil },
                                                      set: { if !$0 { fileToDelete = nil } }),
                                 titleVisibility: .visible) {
-                Button("刪除", role: .destructive) {
+                Button(L("刪除"), role: .destructive) {
                     if let file = fileToDelete {
                         store.deleteFile(file)
                     }
                     fileToDelete = nil
                 }
-                Button("取消", role: .cancel) { fileToDelete = nil }
+                Button(L("取消"), role: .cancel) { fileToDelete = nil }
             } message: {
                 Text(fileToDelete?.name ?? "")
             }
@@ -104,7 +104,7 @@ struct SignedView: View {
                     title: info.displayName
                 ))
             } catch {
-                installErrorText = "讀取 IPA 資訊失敗，無法安裝：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+                installErrorText = L("讀取 IPA 資訊失敗，無法安裝：%@", String(describing: ((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)))
             }
             preparingInstallID = nil
         }
@@ -135,7 +135,7 @@ struct SignedView: View {
                     Spacer(minLength: 0)
                 }
                 if showInstall {
-                    PrimaryButton(title: preparingInstallID == file.id ? "讀取 IPA 資訊中…" : "安裝到桌面",
+                    PrimaryButton(title: preparingInstallID == file.id ? L("讀取 IPA 資訊中…") : L("安裝到桌面"),
                                   icon: "arrow.down.app.fill",
                                   disabled: preparingInstallID != nil) {
                         startInstall(file: file)
@@ -145,7 +145,7 @@ struct SignedView: View {
                     ShareLink(item: file.url) {
                         HStack(spacing: 6) {
                             Image(systemName: "square.and.arrow.up")
-                            Text("分享 / 匯出").font(.subheadline.bold())
+                            Text(L("分享 / 匯出")).font(.subheadline.bold())
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
@@ -162,7 +162,7 @@ struct SignedView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "trash.fill")
-                            Text("刪除").font(.subheadline.bold())
+                            Text(L("刪除")).font(.subheadline.bold())
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)

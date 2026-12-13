@@ -169,7 +169,7 @@ struct CertWarningBanner: View {
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
             Link(destination: RMStore.url) {
-                Label("購買證書 / RM STUDIO 商店", systemImage: "cart.fill")
+                Label(L("購買證書 / RM STUDIO 商店"), systemImage: "cart.fill")
                     .font(.subheadline.bold())
             }
         }

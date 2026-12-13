@@ -142,7 +142,7 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    private func saveMetadata() -> Bool {
+    func saveMetadata() -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -203,7 +203,7 @@ final class Store: ObservableObject {
         }
         guard Keychain.save(password: password, account: id.uuidString) else {
             try? FileManager.default.removeItem(at: dir)
-            throw RMSignError.copyFailed("密碼寫入 Keychain 失敗。")
+            throw RMSignError.copyFailed(L("密碼寫入 Keychain 失敗。"))
         }
 
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -307,7 +307,7 @@ final class Store: ObservableObject {
             }
         }
         if status != 0 {
-            certStatusWarning = "證書狀態異常，請聯絡客服。"
+            certStatusWarning = L("證書狀態異常，請聯絡客服。")
             CertNotifications.notifyStatusAbnormal(cert: cert)
         } else {
             certStatusWarning = nil
@@ -416,7 +416,7 @@ final class Store: ObservableObject {
         do {
             return try Data(contentsOf: url)
         } catch {
-            throw RMSignError.copyFailed("讀不到 \(url.lastPathComponent)：\(error.localizedDescription)")
+            throw RMSignError.copyFailed(L("讀不到 %@：%@", String(describing: (url.lastPathComponent)), String(describing: (error.localizedDescription))))
         }
     }
 }

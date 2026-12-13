@@ -140,12 +140,12 @@ struct CertificateSet: Identifiable, Codable, Equatable {
     }
 
     var expirationText: String {
-        guard let expirationDate else { return "到期日未知" }
+        guard let expirationDate else { return L("到期日未知") }
         let dateText = expirationDate.formatted(date: .abbreviated, time: .omitted)
         guard let days = daysUntilExpiration else { return dateText }
-        if days < 0 { return "\(dateText)（已過期 \(-days) 天）" }
-        if days == 0 { return "\(dateText)（今天到期）" }
-        return "\(dateText)（剩 \(days) 天）"
+        if days < 0 { return L("%@（已過期 %@ 天）", String(describing: (dateText)), String(describing: (-days))) }
+        if days == 0 { return L("%@（今天到期）", String(describing: (dateText))) }
+        return L("%@（剩 %@ 天）", String(describing: (dateText)), String(describing: (days)))
     }
 
     /// 固定 Bundle ID 的描述檔回傳該值；萬用描述檔回傳 nil
@@ -244,31 +244,31 @@ enum RMSignError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .wrongExtension(let expected, let got):
-            return "檔案類型不對：需要 .\(expected) 檔案，你選的是 .\(got)。"
+            return L("檔案類型不對：需要 .%@ 檔案，你選的是 .%@。", String(describing: (expected)), String(describing: (got)))
         case .p12PasswordWrong:
-            return "p12 密碼錯誤（或檔案已損壞），請確認密碼後再匯入。"
+            return L("p12 密碼錯誤（或檔案已損壞），請確認密碼後再匯入。")
         case .p12Unreadable(let detail):
-            return "讀不到 p12 內容：\(detail)"
+            return L("讀不到 p12 內容：%@", String(describing: (detail)))
         case .provisionUnreadable:
-            return "解析 mobileprovision 失敗，檔案可能已損壞或不是有效的描述檔。"
+            return L("解析 mobileprovision 失敗，檔案可能已損壞或不是有效的描述檔。")
         case .copyFailed(let detail):
-            return "複製檔案失敗：\(detail)"
+            return L("複製檔案失敗：%@", String(describing: (detail)))
         case .invalidIPA(let detail):
-            return "IPA 結構異常：\(detail)"
+            return L("IPA 結構異常：%@", String(describing: (detail)))
         case .noAppBundle:
-            return "IPA 裡找不到 Payload/*.app，這可能不是有效的 IPA 檔案。"
+            return L("IPA 裡找不到 Payload/*.app，這可能不是有效的 IPA 檔案。")
         case .unzipFailed(let detail):
-            return "解壓 IPA 失敗：\(detail)"
+            return L("解壓 IPA 失敗：%@", String(describing: (detail)))
         case .zipFailed(let detail):
-            return "打包簽名後 IPA 失敗：\(detail)"
+            return L("打包簽名後 IPA 失敗：%@", String(describing: (detail)))
         case .signFailed(let detail):
-            return "簽名失敗：\(detail) 常見原因：證書已被撤銷或過期、描述檔與證書不配對、Bundle ID 與描述檔不符。"
+            return L("簽名失敗：%@ 常見原因：證書已被撤銷或過期、描述檔與證書不配對、Bundle ID 與描述檔不符。", String(describing: (detail)))
         case .certificateFilesMissing:
-            return "找不到這組證書的 p12 或描述檔檔案，請重新匯入證書。"
+            return L("找不到這組證書的 p12 或描述檔檔案，請重新匯入證書。")
         case .passwordMissing:
-            return "Keychain 裡找不到這組證書的密碼，請刪除後重新匯入證書。"
+            return L("Keychain 裡找不到這組證書的密碼，請刪除後重新匯入證書。")
         case .bundleIDMismatch(let pattern, let bundleID):
-            return "Bundle ID「\(bundleID)」與描述檔樣式「\(pattern)」不符，簽出來也無法安裝，請先改成符合的值。"
+            return L("Bundle ID「%@」與描述檔樣式「%@」不符，簽出來也無法安裝，請先改成符合的值。", String(describing: (bundleID)), String(describing: (pattern)))
         }
     }
 }

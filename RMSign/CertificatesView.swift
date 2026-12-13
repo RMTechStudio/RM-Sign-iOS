@@ -7,6 +7,7 @@ struct CertificatesView: View {
     @State private var certToDelete: CertificateSet?
     @State private var revokeMessages: [UUID: String] = [:]
     @State private var checkingRevokeID: UUID?
+    @State private var certForPassword: CertificateSet?
 
     var body: some View {
         NavigationStack {
@@ -14,18 +15,18 @@ struct CertificatesView: View {
                 AppBackground()
                 ScrollView {
                     VStack(spacing: 16) {
-                        HeaderCard(title: "證書管理",
-                                   subtitle: "一組證書 = p12 + mobileprovision + 密碼。檔案存本機沙盒，密碼存 Keychain，不上傳。",
+                        HeaderCard(title: L("證書管理"),
+                                   subtitle: L("一組證書 = p12 + mobileprovision + 密碼。檔案存本機沙盒，密碼存 Keychain，不上傳。"),
                                    icon: "checkmark.shield.fill")
                         if let warning = store.certStatusWarning {
                             CertWarningBanner(message: warning)
                         } else if let cert = store.defaultCertificate,
                                   let days = cert.daysUntilExpiration, days <= 30 {
                             CertWarningBanner(message: days < 0
-                                ? "預設證書已過期，請購買新證書。"
-                                : "預設證書將於 \(days) 天後到期，請提前續約。")
+                                ? L("預設證書已過期，請購買新證書。")
+                                : L("預設證書將於 %@ 天後到期，請提前續約。", String(describing: (days))))
                         }
-                        PrimaryButton(title: "匯入證書", icon: "plus.circle.fill") {
+                        PrimaryButton(title: L("匯入證書"), icon: "plus.circle.fill") {
                             showAddSheet = true
                         }
                         if store.certificates.isEmpty {
@@ -37,11 +38,11 @@ struct CertificatesView: View {
                         }
                         GlassCard {
                             VStack(alignment: .leading, spacing: 8) {
-                                SectionTitle(text: "注意事項")
-                                Text("・光有 p12 不夠，必須搭配對應的 mobileprovision 描述檔。")
-                                Text("・描述檔 Bundle ID 是固定值時，簽名時 App 的 Bundle ID 必須改成該值；萬用（*）描述檔則可保留或自訂。")
-                                Text("・證書被撤銷或描述檔過期後，簽出來的 App 會無法開啟，需要換新證書重簽。")
-                                Text("・含 Widget / Live Activity 等 extension 的 App，每個 extension 需要各自的描述檔，v1 只處理主 App。")
+                                SectionTitle(text: L("注意事項"))
+                                Text(L("・光有 p12 不夠，必須搭配對應的 mobileprovision 描述檔。"))
+                                Text(L("・描述檔 Bundle ID 是固定值時，簽名時 App 的 Bundle ID 必須改成該值；萬用（*）描述檔則可保留或自訂。"))
+                                Text(L("・證書被撤銷或描述檔過期後，簽出來的 App 會無法開啟，需要換新證書重簽。"))
+                                Text(L("・含 Widget / Live Activity 等 extension 的 App，每個 extension 需要各自的描述檔，v1 只處理主 App。"))
                             }
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -51,25 +52,29 @@ struct CertificatesView: View {
                 }
                 .refreshable { await store.checkDefaultCertificateStatus() }
             }
-            .navigationTitle("證書")
+            .navigationTitle(L("證書"))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showAddSheet) {
                 AddCertificateView()
                     .environmentObject(store)
             }
-            .confirmationDialog("刪除這組證書？",
+            .sheet(item: $certForPassword) { cert in
+                SetPasswordView(cert: cert)
+                    .environmentObject(store)
+            }
+            .confirmationDialog(L("刪除這組證書？"),
                                 isPresented: Binding(get: { certToDelete != nil },
                                                      set: { if !$0 { certToDelete = nil } }),
                                 titleVisibility: .visible) {
-                Button("刪除證書與密碼", role: .destructive) {
+                Button(L("刪除證書與密碼"), role: .destructive) {
                     if let cert = certToDelete {
                         store.deleteCertificate(id: cert.id)
                     }
                     certToDelete = nil
                 }
-                Button("取消", role: .cancel) { certToDelete = nil }
+                Button(L("取消"), role: .cancel) { certToDelete = nil }
             } message: {
-                Text("會連同 p12、描述檔檔案與 Keychain 裡的密碼一起刪除，無法復原。")
+                Text(L("會連同 p12、描述檔檔案與 Keychain 裡的密碼一起刪除，無法復原。"))
             }
             .onChange(of: store.pendingP12URL) { _, newValue in
                 if newValue != nil { showAddSheet = true }
@@ -87,9 +92,9 @@ struct CertificatesView: View {
                     Image(systemName: "shield.slash.fill")
                         .font(.title2)
                         .foregroundStyle(Color.orange)
-                    Text("尚未匯入任何證書").font(.headline)
+                    Text(L("尚未匯入任何證書")).font(.headline)
                 }
-                Text("按上方「匯入證書」，選擇你的 .p12 檔案與 .mobileprovision 描述檔，輸入 p12 密碼。匯入時會先驗證密碼，密碼錯誤會直接擋下。")
+                Text(L("按上方「匯入證書」，選擇你的 .p12 檔案與 .mobileprovision 描述檔，輸入 p12 密碼。匯入時會先驗證密碼，密碼錯誤會直接擋下。"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -104,7 +109,7 @@ struct CertificatesView: View {
                         .foregroundStyle(Color.primary)
                     Text(cert.name).font(.headline)
                     if cert.isDefault {
-                        Text("預設")
+                        Text(L("預設"))
                             .font(.caption2.bold())
                             .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 8).padding(.vertical, 3)
@@ -112,17 +117,26 @@ struct CertificatesView: View {
                     }
                     Spacer()
                 }
-                infoRow(label: "團隊", value: cert.teamName)
-                infoRow(label: "描述檔", value: cert.provisionName)
-                infoRow(label: "憑證主體", value: cert.certSubject)
-                infoRow(label: "Bundle ID 樣式", value: cert.bundleIDPattern.isEmpty ? "未知" : cert.bundleIDPattern)
-                infoRow(label: "裝置限制", value: cert.deviceSummary)
+                infoRow(label: L("團隊"), value: cert.teamName)
+                infoRow(label: L("描述檔"), value: cert.provisionName)
+                infoRow(label: L("憑證主體"), value: cert.certSubject)
+                infoRow(label: L("Bundle ID 樣式"), value: cert.bundleIDPattern.isEmpty ? L("未知") : cert.bundleIDPattern)
+                infoRow(label: L("裝置限制"), value: cert.deviceSummary)
                 HStack(spacing: 6) {
                     Image(systemName: "calendar.badge.clock")
                         .foregroundStyle(expirationColor(cert))
-                    Text("到期：\(cert.expirationText)")
+                    Text(L("到期：%@", String(describing: (cert.expirationText))))
                         .font(.subheadline.bold())
                         .foregroundStyle(expirationColor(cert))
+                }
+                if store.password(for: cert) == nil {
+                    Label(L("尚未設定密碼（備份還原後需補填），補填後才能簽名。"),
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SecondaryButton(title: L("補填 p12 密碼"), icon: "key.fill") {
+                        certForPassword = cert
+                    }
                 }
                 if let message = revokeMessages[cert.id] {
                     Text(message)
@@ -132,11 +146,11 @@ struct CertificatesView: View {
                 }
                 HStack(spacing: 10) {
                     if !cert.isDefault {
-                        SecondaryButton(title: "設為預設", icon: "star.fill") {
+                        SecondaryButton(title: L("設為預設"), icon: "star.fill") {
                             store.setDefaultCertificate(id: cert.id)
                         }
                     }
-                    SecondaryButton(title: checkingRevokeID == cert.id ? "檢查中…" : "檢查撤銷狀態",
+                    SecondaryButton(title: checkingRevokeID == cert.id ? L("檢查中…") : L("檢查撤銷狀態"),
                                     icon: "antenna.radiowaves.left.and.right") {
                         checkRevocation(cert)
                     }
@@ -145,7 +159,7 @@ struct CertificatesView: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "trash.fill")
-                            Text("刪除").font(.subheadline.bold())
+                            Text(L("刪除")).font(.subheadline.bold())
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
@@ -183,15 +197,15 @@ struct CertificatesView: View {
             return
         }
         checkingRevokeID = cert.id
-        revokeMessages[cert.id] = "檢查中…（需要網路連線）"
+        revokeMessages[cert.id] = L("檢查中…（需要網路連線）")
         Zsign.checkRevokage(provisionPath: FileLayout.provisionURL(id: cert.id).path,
                             p12Path: FileLayout.p12URL(id: cert.id).path,
                             p12Password: password) { status, date, message in
             Task { @MainActor in
                 checkingRevokeID = nil
-                var parts = ["撤銷檢查回傳狀態碼：\(status)"]
+                var parts = [L("撤銷檢查回傳狀態碼：%@", String(describing: (status)))]
                 if let date {
-                    parts.append("日期：\(date.formatted(date: .abbreviated, time: .shortened))")
+                    parts.append(L("日期：%@", String(describing: (date.formatted(date: .abbreviated, time: .shortened)))))
                 }
                 if let message, !message.isEmpty {
                     parts.append(message)
@@ -226,25 +240,25 @@ struct AddCertificateView: View {
                     VStack(spacing: 16) {
                         GlassCard {
                             VStack(alignment: .leading, spacing: 14) {
-                                SectionTitle(text: "匯入證書")
-                                field(label: "名稱（可留空，自動用描述檔名稱）") {
-                                    TextField("例如：我的開發者證書", text: $name)
+                                SectionTitle(text: L("匯入證書"))
+                                field(label: L("名稱（可留空，自動用描述檔名稱）")) {
+                                    TextField(L("例如：我的開發者證書"), text: $name)
                                         .autocorrectionDisabled()
                                 }
-                                fileRow(label: "p12 證書檔案", url: p12URL, icon: "key.fill") {
+                                fileRow(label: L("p12 證書檔案"), url: p12URL, icon: "key.fill") {
                                     pickerTarget = .p12
                                     showImporter = true
                                 }
-                                fileRow(label: "mobileprovision 描述檔", url: provisionURL, icon: "doc.text.fill") {
+                                fileRow(label: L("mobileprovision 描述檔"), url: provisionURL, icon: "doc.text.fill") {
                                     pickerTarget = .provision
                                     showImporter = true
                                 }
-                                field(label: "p12 密碼") {
-                                    SecureField("輸入 p12 密碼", text: $password)
+                                field(label: L("p12 密碼")) {
+                                    SecureField(L("輸入 p12 密碼"), text: $password)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
                                 }
-                                Text("匯入時會驗證密碼並解析描述檔（團隊、到期日、Bundle ID 樣式）。密碼只存本機 Keychain，不上傳。")
+                                Text(L("匯入時會驗證密碼並解析描述檔（團隊、到期日、Bundle ID 樣式）。密碼只存本機 Keychain，不上傳。"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 if let errorText {
@@ -253,7 +267,7 @@ struct AddCertificateView: View {
                                         .foregroundStyle(.red)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
-                                PrimaryButton(title: isImporting ? "匯入中…" : "確認匯入",
+                                PrimaryButton(title: isImporting ? L("匯入中…") : L("確認匯入"),
                                               icon: "checkmark.shield.fill",
                                               disabled: isImporting || p12URL == nil || provisionURL == nil) {
                                     doImport()
@@ -264,11 +278,11 @@ struct AddCertificateView: View {
                     .padding(16)
                 }
             }
-            .navigationTitle("匯入證書")
+            .navigationTitle(L("匯入證書"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L("取消")) { dismiss() }
                 }
             }
             .sheet(isPresented: $showImporter) {
@@ -300,7 +314,7 @@ struct AddCertificateView: View {
             Button(action: action) {
                 HStack(spacing: 10) {
                     Image(systemName: icon).foregroundStyle(Color.primary)
-                    Text(url?.lastPathComponent ?? "點選選擇檔案")
+                    Text(url?.lastPathComponent ?? L("點選選擇檔案"))
                         .font(.subheadline)
                         .foregroundStyle(url == nil ? .secondary : .primary)
                         .lineLimit(1)
@@ -332,7 +346,7 @@ struct AddCertificateView: View {
                 provisionURL = url
             }
         case .failure(let error):
-            errorText = "選擇檔案失敗：\(error.localizedDescription)"
+            errorText = L("選擇檔案失敗：%@", String(describing: (error.localizedDescription)))
         }
     }
 
@@ -352,5 +366,63 @@ struct AddCertificateView: View {
             errorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         isImporting = false
+    }
+}
+
+/// 補填證書密碼（備份還原後）：驗證正確才存 Keychain。
+struct SetPasswordView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    let cert: CertificateSet
+    @State private var password = ""
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(spacing: 16) {
+                        GlassCard {
+                            VStack(alignment: .leading, spacing: 14) {
+                                SectionTitle(text: L("補填 p12 密碼"))
+                                Text(L("證書「%@」還原自備份，備份不含密碼。輸入這組證書的 p12 密碼，驗證正確後存入本機 Keychain。", cert.name))
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                SecureField(L("輸入 p12 密碼"), text: $password)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 10)
+                                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                if let errorText {
+                                    Label(errorText, systemImage: "exclamationmark.triangle.fill")
+                                        .font(.subheadline).foregroundStyle(.red)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                PrimaryButton(title: L("驗證並儲存密碼"), icon: "key.fill") {
+                                    do {
+                                        try store.setPassword(password, for: cert)
+                                        dismiss()
+                                    } catch {
+                                        errorText = (error as? LocalizedError)?.errorDescription
+                                            ?? error.localizedDescription
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle(L("補填密碼"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("取消")) { dismiss() }
+                }
+            }
+        }
     }
 }
