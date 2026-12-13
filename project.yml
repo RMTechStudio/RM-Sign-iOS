@@ -17,8 +17,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.2.1"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.2.2"
+    CURRENT_PROJECT_VERSION: "5"
 targets:
   RMSign:
     type: application
@@ -34,6 +34,8 @@ targets:
       path: RMSign/Info.plist
       properties:
         CFBundleDisplayName: RM 簽名
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
