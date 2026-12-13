@@ -130,11 +130,14 @@ struct AppBundleInfo {
     var iconData: Data?
 }
 
-/// fileImporter 用的 UTType（以副檔名建立；建立失敗時退回 .data 並在選檔後檢查副檔名）
+/// fileImporter 用的 UTType。
+/// p12 / mobileprovision / ipa 在 iOS 上沒有穩定的系統 UTI：以副檔名建立的
+/// UTType 與檔案實際的 UTI 對不上時，Files 選檔畫面會把檔案反灰不能點
+/// （2026-12-14 實機發生）。因此一律用 .data 放行所有檔案，
+/// 選檔後再由各畫面檢查副檔名（handlePicked 已檢查，IPA 由 importIPA 檢查）。
 enum FileTypes {
     static func types(forExtension ext: String) -> [UTType] {
-        if let type = UTType(filenameExtension: ext) { return [type] }
-        return [.data]
+        [.data]
     }
     static var ipa: [UTType] { types(forExtension: "ipa") }
     static var p12: [UTType] { types(forExtension: "p12") }
