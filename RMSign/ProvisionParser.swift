@@ -44,7 +44,8 @@ enum ProvisionParser {
                              expirationDate: expiration,
                              bundleIDPattern: pattern,
                              deviceSummary: deviceSummary,
-                             uuid: dict["UUID"] as? String)
+                             uuid: dict["UUID"] as? String,
+                             provisionedDevices: dict["ProvisionedDevices"] as? [String] ?? [])
     }
 
     /// 用 SecPKCS12Import 驗證 p12 密碼並回傳憑證主體摘要。密碼錯誤會 throw。

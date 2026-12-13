@@ -152,3 +152,29 @@ struct HeaderCard: View {
         )
     }
 }
+
+
+/// RM STUDIO 商店連結（購買/續約證書）
+enum RMStore {
+    static let url = URL(string: "https://rmtechstudio.github.io/RM-STUDIO-Store/")!
+}
+
+/// 證書到期/狀態異常紅色橫幅，附購買連結
+struct CertWarningBanner: View {
+    let message: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.bold())
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+            Link(destination: RMStore.url) {
+                Label("購買證書 / RM STUDIO 商店", systemImage: "cart.fill")
+                    .font(.subheadline.bold())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}

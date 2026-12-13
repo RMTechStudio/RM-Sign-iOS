@@ -27,6 +27,7 @@ struct SettingsView: View {
     @State private var statusLoadingIDs: Set<String> = []
     @State private var statusErrors: [String: String] = [:]
     @State private var lastDeliveryCertName = ""
+    @State private var udidCopied = false
 
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -46,6 +47,36 @@ struct SettingsView: View {
 
                         GlassCard {
                             VStack(alignment: .leading, spacing: 10) {
+                                SectionTitle(text: "裝置 UDID")
+                                if let udid = store.deviceUDID {
+                                    Text(udid)
+                                        .font(.subheadline.monospaced())
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    SecondaryButton(title: udidCopied ? "已複製" : "複製 UDID", icon: "doc.on.doc.fill") {
+                                        UIPasteboard.general.string = udid
+                                        udidCopied = true
+                                    }
+                                } else {
+                                    Text("匯入證書後顯示").font(.subheadline).foregroundStyle(.secondary)
+                                    Link(destination: URL(string: "https://rm-udid.rmcpmstore.workers.dev/")!) {
+                                        Label("取得 UDID", systemImage: "iphone.gen3")
+                                            .font(.subheadline.bold())
+                                    }
+                                }
+                                Link(destination: RMStore.url) {
+                                    Label("購買證書 / RM STUDIO 商店", systemImage: "cart.fill")
+                                        .font(.subheadline.bold())
+                                }
+                                Link(destination: URL(string: "https://www.facebook.com/share/1A6n2Chf5n/")!) {
+                                    Label("Facebook 聯絡客服", systemImage: "person.crop.circle.fill")
+                                        .font(.subheadline.bold())
+                                }
+                            }
+                        }
+
+                        GlassCard {
+                            VStack(alignment: .leading, spacing: 10) {
                                 SectionTitle(text: "使用步驟")
                                 stepText(1, "先到「證書」分頁匯入一組 p12 + mobileprovision，輸入 p12 密碼。")
                                 stepText(2, "到「簽名」分頁選擇 IPA，確認 App 資訊，必要時改名稱 / Bundle ID / 版本。")
@@ -60,7 +91,7 @@ struct SettingsView: View {
                                 Label("證書檔案只存在本 App 沙盒的 Application Support（檔案 App 看不到），密碼只存 iOS Keychain。", systemImage: "lock.shield.fill")
                                 Label("簽名全程在本機完成，IPA、證書、密碼都不會上傳任何伺服器。", systemImage: "iphone.gen3")
                                 Label("直接安裝時，只有 App 名稱、Bundle ID、版本與手機本機網址會送到安裝中繼產生 manifest；IPA 本體只在本機區網傳給系統安裝。", systemImage: "arrow.down.app.fill")
-                                Label("只有你主動按「檢查撤銷狀態」時，才會連網查詢證書狀態。", systemImage: "antenna.radiowaves.left.and.right")
+                                Label("啟動與證書頁下拉時會連網查詢預設證書狀態；到期提醒為本機通知。", systemImage: "antenna.radiowaves.left.and.right")
                                 Label("不要把 p12 和密碼傳給任何人，拿到的人就能用你的證書簽任何 App。", systemImage: "exclamationmark.triangle.fill")
                             }
                             .font(.subheadline)

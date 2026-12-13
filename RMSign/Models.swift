@@ -129,6 +129,8 @@ struct CertificateSet: Identifiable, Codable, Equatable {
     var isDefault: Bool
     /// 描述檔 UUID，內建證書自動匯入去重用（舊 metadata 無此欄位，optional 相容）
     var provisionUUID: String?
+    /// 描述檔 ProvisionedDevices（本機顯示 UDID 用，不上傳；舊 metadata 無此欄位）
+    var provisionedDevices: [String]?
 
     var isWildcard: Bool { bundleIDPattern.contains("*") }
 
@@ -170,6 +172,7 @@ struct ProvisionInfo {
     var bundleIDPattern: String
     var deviceSummary: String
     var uuid: String?
+    var provisionedDevices: [String] = []
 }
 
 /// Documents 內的一個 .ipa 檔案（匯入或已簽名）

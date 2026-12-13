@@ -8,6 +8,10 @@ struct RMSignApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .task {
+                    CertNotifications.requestAuthorizationIfNeeded()
+                    await store.checkDefaultCertificateStatus()
+                }
         }
     }
 }

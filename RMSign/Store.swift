@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import SwiftUI
+import Zsign
 
 /// 全 App 狀態：證書清單、匯入的 IPA、已簽名的 IPA。
 /// 證書檔案在 Application Support/Certificates/<uuid>/（檔案 App 看不到），密碼在 Keychain，
@@ -10,6 +11,8 @@ final class Store: ObservableObject {
     @Published var certificates: [CertificateSet] = []
     @Published var importedIPAs: [StoredFile] = []
     @Published var signedIPAs: [StoredFile] = []
+    /// 預設證書狀態異常橫幅文字（nil 表示正常/未檢查）
+    @Published var certStatusWarning: String?
 
     /// 從其他 App「用 RM 簽名開啟」進來的檔案，交給對應分頁處理
     @Published var pendingIPASelection: URL?
@@ -22,6 +25,7 @@ final class Store: ObservableObject {
         loadMetadata()
         importBundledCertificateIfNeeded()
         refreshFiles()
+        CertNotifications.rescheduleExpiryReminders(certificates: certificates)
     }
 
     /// 把舊版 Documents/Certificates 與 certificates.json 遷移到 Application Support。
@@ -214,10 +218,12 @@ final class Store: ObservableObject {
             deviceSummary: provision.deviceSummary,
             certSubject: subject,
             isDefault: certificates.isEmpty,
-            provisionUUID: provision.uuid
+            provisionUUID: provision.uuid,
+            provisionedDevices: provision.provisionedDevices
         )
         certificates.append(cert)
         saveMetadata()
+        CertNotifications.rescheduleExpiryReminders(certificates: certificates)
         return cert
     }
 
@@ -273,10 +279,39 @@ final class Store: ObservableObject {
             certificates[0].isDefault = true
         }
         saveMetadata()
+        CertNotifications.rescheduleExpiryReminders(certificates: certificates)
     }
 
     func password(for cert: CertificateSet) -> String? {
         Keychain.load(account: cert.id.uuidString)
+    }
+
+    /// 本機 UDID：從預設證書描述檔 ProvisionedDevices 取第一台。
+    /// 只在本機顯示/複製，不記錄、不上傳。舊 metadata 沒存時即時解析描述檔。
+    var deviceUDID: String? {
+        guard let cert = defaultCertificate else { return nil }
+        if let udid = cert.provisionedDevices?.first, !udid.isEmpty { return udid }
+        guard let data = try? Data(contentsOf: FileLayout.provisionURL(id: cert.id)) else { return nil }
+        return ProvisionParser.parse(data: data)?.provisionedDevices.first
+    }
+
+    /// 檢查預設證書狀態（啟動與證書頁下拉時呼叫）。
+    /// checkRevokage 狀態碼語意未完全確認：非 0 視為異常，文案不斷言已撤銷。
+    func checkDefaultCertificateStatus() async {
+        guard let cert = defaultCertificate, let password = password(for: cert) else { return }
+        let status: Int32 = await withCheckedContinuation { continuation in
+            Zsign.checkRevokage(provisionPath: FileLayout.provisionURL(id: cert.id).path,
+                                p12Path: FileLayout.p12URL(id: cert.id).path,
+                                p12Password: password) { status, _, _ in
+                continuation.resume(returning: status)
+            }
+        }
+        if status != 0 {
+            certStatusWarning = "證書狀態異常，請聯絡客服。"
+            CertNotifications.notifyStatusAbnormal(cert: cert)
+        } else {
+            certStatusWarning = nil
+        }
     }
 
     // MARK: - IPA 檔案
@@ -326,6 +361,8 @@ final class Store: ObservableObject {
         try? fm.removeItem(at: FileLayout.metadataFile)
         try? fm.removeItem(at: FileLayout.legacyMetadataFile)
         certificates = []
+        certStatusWarning = nil
+        CertNotifications.rescheduleExpiryReminders(certificates: [])
         FileLayout.ensureDirectories()
         refreshFiles()
     }

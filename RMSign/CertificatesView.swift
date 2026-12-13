@@ -17,6 +17,14 @@ struct CertificatesView: View {
                         HeaderCard(title: "證書管理",
                                    subtitle: "一組證書 = p12 + mobileprovision + 密碼。檔案存本機沙盒，密碼存 Keychain，不上傳。",
                                    icon: "checkmark.shield.fill")
+                        if let warning = store.certStatusWarning {
+                            CertWarningBanner(message: warning)
+                        } else if let cert = store.defaultCertificate,
+                                  let days = cert.daysUntilExpiration, days <= 30 {
+                            CertWarningBanner(message: days < 0
+                                ? "預設證書已過期，請購買新證書。"
+                                : "預設證書將於 \(days) 天後到期，請提前續約。")
+                        }
                         PrimaryButton(title: "匯入證書", icon: "plus.circle.fill") {
                             showAddSheet = true
                         }
@@ -41,6 +49,7 @@ struct CertificatesView: View {
                     }
                     .padding(16)
                 }
+                .refreshable { await store.checkDefaultCertificateStatus() }
             }
             .navigationTitle("證書")
             .navigationBarTitleDisplayMode(.inline)
