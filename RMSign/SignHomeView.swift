@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// 簽名分頁的狀態與流程。UI 狀態在 MainActor，解壓/簽名/打包在背景執行。
@@ -22,6 +23,7 @@ final class SigningViewModel: ObservableObject {
     @Published var customMinimumOS = ""
     @Published var removeDeviceLimit = false
     @Published var injectDylibURLs: [URL] = []
+    @Published var customIconData: Data?
     @Published var logLines: [String] = []
     private var selectionGeneration = 0
 
@@ -30,6 +32,7 @@ final class SigningViewModel: ObservableObject {
         resultURL = nil
         resultInfo = nil
         appInfo = nil
+        customIconData = nil
         selectedIPAURL = url
         selectionGeneration += 1
         let generation = selectionGeneration
@@ -87,7 +90,8 @@ final class SigningViewModel: ObservableObject {
         let options = SigningOptions(fileSharingEnabled: fileSharingEnabled,
                                      customMinimumOS: customMinimumOS.trimmingCharacters(in: .whitespaces),
                                      removeDeviceLimit: removeDeviceLimit,
-                                     injectDylibURLs: injectDylibURLs)
+                                     injectDylibURLs: injectDylibURLs,
+                                     customIconData: customIconData)
         logLines = []
         SigningEngine.logHandler = { [weak self] line in
             Task { @MainActor in self?.logLines.append(line) }
@@ -117,7 +121,7 @@ final class SigningViewModel: ObservableObject {
                     version: effectiveVersion,
                     build: info.build,
                     minimumOS: info.minimumOS,
-                    iconData: info.iconData
+                    iconData: customIconData ?? info.iconData
                 )
                 stageText = "簽名完成"
                 store.refreshFiles()
@@ -137,6 +141,7 @@ struct SignHomeView: View {
     @StateObject private var installer = Installer()
     @State private var showIPAImporter = false
     @State private var showDylibImporter = false
+    @State private var iconPickerItem: PhotosPickerItem?
 
     var body: some View {
         NavigationStack {
@@ -470,6 +475,48 @@ struct SignHomeView: View {
                 .font(.subheadline)
             fieldRow(label: "最低 iOS 版本（留空不改）", text: $vm.customMinimumOS, original: "")
             HStack(spacing: 10) {
+                if let data = vm.customIconData, let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                PhotosPicker(selection: $iconPickerItem, matching: .images) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "photo.on.rectangle")
+                        Text(vm.customIconData == nil ? "自訂圖示" : "換一張圖示").font(.subheadline.bold())
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(.primary)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Theme.border, lineWidth: 1)
+                    )
+                }
+                if vm.customIconData != nil {
+                    Button {
+                        vm.customIconData = nil
+                        iconPickerItem = nil
+                    } label: {
+                        Image(systemName: "trash").foregroundStyle(.red)
+                    }
+                }
+            }
+            .onChange(of: iconPickerItem) { _, newItem in
+                guard let newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self),
+                       UIImage(data: data) != nil {
+                        vm.customIconData = data
+                    } else {
+                        vm.errorText = "這張圖片讀不到，請換一張。"
+                    }
+                }
+            }
+            HStack(spacing: 10) {
                 SecondaryButton(title: "加入注入 dylib", icon: "syringe") {
                     showDylibImporter = true
                 }
@@ -486,7 +533,7 @@ struct SignHomeView: View {
                     }
                 }
             }
-            Text("進階選項預設關閉；開啟後才會修改 App。注入 dylib 會複製進 App 並加入載入連結。")
+            Text("進階選項預設關閉；開啟後才會修改 App。自訂圖示會換掉桌面圖示；注入 dylib 會複製進 App 並加入載入連結。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

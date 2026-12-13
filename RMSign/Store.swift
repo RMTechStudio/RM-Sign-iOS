@@ -3,7 +3,8 @@ import Foundation
 import SwiftUI
 
 /// 全 App 狀態：證書清單、匯入的 IPA、已簽名的 IPA。
-/// 證書檔案在 Documents/Certificates/<uuid>/，密碼在 Keychain，metadata 在 Documents/certificates.json。
+/// 證書檔案在 Application Support/Certificates/<uuid>/（檔案 App 看不到），密碼在 Keychain，
+/// metadata 在 Application Support/certificates.json。舊版 Documents 位置啟動時自動遷移。
 @MainActor
 final class Store: ObservableObject {
     @Published var certificates: [CertificateSet] = []
@@ -17,9 +18,93 @@ final class Store: ObservableObject {
 
     init() {
         FileLayout.ensureDirectories()
+        migrateLegacyCertificates()
         loadMetadata()
         importBundledCertificateIfNeeded()
         refreshFiles()
+    }
+
+    /// 把舊版 Documents/Certificates 與 certificates.json 遷移到 Application Support。
+    /// metadata 只存證書 UUID、不存絕對路徑，所以路徑由 FileLayout 推導，
+    /// 遷移只需搬檔案，不用改寫 metadata 內容。
+    /// 安全原則：先複製、驗證內容一致後才刪舊檔；任一步失敗就保留舊檔，
+    /// FileLayout 讀取時會 fallback 到舊路徑，證書不會遺失，下次啟動再試。
+    private func migrateLegacyCertificates() {
+        let fm = FileManager.default
+        // 1) 逐組搬證書目錄（包含 metadata 沒記錄的孤兒目錄）
+        if let items = try? fm.contentsOfDirectory(at: FileLayout.legacyCertificatesDir,
+                                                   includingPropertiesForKeys: [.isDirectoryKey]) {
+            for item in items {
+                let destination = FileLayout.certificatesDir.appendingPathComponent(item.lastPathComponent)
+                migrateItem(from: item, to: destination)
+            }
+            // 舊目錄搬空了就移除，避免檔案 App 還看得到空資料夾
+            if let remaining = try? fm.contentsOfDirectory(atPath: FileLayout.legacyCertificatesDir.path),
+               remaining.isEmpty {
+                try? fm.removeItem(at: FileLayout.legacyCertificatesDir)
+            }
+        }
+        // 2) metadata：新位置還沒有就複製過去並驗證可解碼，成功才刪舊檔。
+        //    兩邊都有時交給 loadMetadata 合併（新位置優先），合併存檔成功後再刪舊檔。
+        let legacyMeta = FileLayout.legacyMetadataFile
+        let newMeta = FileLayout.metadataFile
+        if fm.fileExists(atPath: legacyMeta.path), !fm.fileExists(atPath: newMeta.path) {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            if let data = try? Data(contentsOf: legacyMeta),
+               (try? decoder.decode([CertificateSet].self, from: data)) != nil,
+               (try? data.write(to: newMeta, options: .atomic)) != nil,
+               let written = try? Data(contentsOf: newMeta), written == data {
+                try? fm.removeItem(at: legacyMeta)
+            }
+        }
+    }
+
+    /// 搬移單一檔案/目錄：複製 → 逐檔比對內容 → 一致才刪來源。
+    /// 目標已存在且內容相同視為已遷移（刪來源）；內容不同則保留兩邊，不覆蓋。
+    private func migrateItem(from source: URL, to destination: URL) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) {
+            if directoryContentsEqual(source, destination) {
+                try? fm.removeItem(at: source)
+            }
+            return
+        }
+        do {
+            try fm.copyItem(at: source, to: destination)
+        } catch {
+            try? fm.removeItem(at: destination) // 清掉複製一半的殘檔，來源保留
+            return
+        }
+        if directoryContentsEqual(source, destination) {
+            try? fm.removeItem(at: source)
+        }
+    }
+
+    /// 比對兩個檔案或目錄樹的相對路徑集合與每個檔案內容是否完全一致
+    private func directoryContentsEqual(_ a: URL, _ b: URL) -> Bool {
+        let fm = FileManager.default
+        func snapshot(_ root: URL) -> [String: Data]? {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: root.path, isDirectory: &isDir) else { return nil }
+            if !isDir.boolValue {
+                guard let data = try? Data(contentsOf: root) else { return nil }
+                return ["": data]
+            }
+            guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey]) else {
+                return nil
+            }
+            var result: [String: Data] = [:]
+            for case let fileURL as URL in enumerator {
+                guard (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
+                let relative = String(fileURL.path.dropFirst(root.path.count))
+                guard let data = try? Data(contentsOf: fileURL) else { return nil }
+                result[relative] = data
+            }
+            return result
+        }
+        guard let left = snapshot(a), let right = snapshot(b) else { return false }
+        return left == right
     }
 
     var defaultCertificate: CertificateSet? {
@@ -29,20 +114,41 @@ final class Store: ObservableObject {
     // MARK: - Metadata
 
     private func loadMetadata() {
-        guard let data = try? Data(contentsOf: FileLayout.metadataFile) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let decoded = try? decoder.decode([CertificateSet].self, from: data) {
-            certificates = decoded
+        func decode(_ url: URL) -> [CertificateSet]? {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            return try? decoder.decode([CertificateSet].self, from: data)
+        }
+        let current = decode(FileLayout.metadataFile) ?? []
+        let legacy = decode(FileLayout.legacyMetadataFile) ?? []
+        if legacy.isEmpty {
+            certificates = current
+            return
+        }
+        // 遷移中斷等情況造成兩邊都有 metadata：以 id 合併，新位置優先，舊的補上缺的
+        var merged = current
+        let knownIDs = Set(current.map(\.id))
+        merged.append(contentsOf: legacy.filter { !knownIDs.contains($0.id) })
+        certificates = merged
+        // 合併結果成功寫入新位置後，才刪舊 metadata
+        if saveMetadata() {
+            try? FileManager.default.removeItem(at: FileLayout.legacyMetadataFile)
         }
     }
 
-    private func saveMetadata() {
+    @discardableResult
+    private func saveMetadata() -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(certificates) {
-            try? data.write(to: FileLayout.metadataFile, options: .atomic)
+        guard let data = try? encoder.encode(certificates) else { return false }
+        FileLayout.ensureDirectories()
+        do {
+            try data.write(to: FileLayout.metadataFile, options: .atomic)
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -82,11 +188,11 @@ final class Store: ObservableObject {
         }
 
         let id = UUID()
-        let dir = FileLayout.certificateDir(id: id)
+        let dir = FileLayout.newCertificateDir(id: id)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try p12Data.write(to: FileLayout.p12URL(id: id), options: .atomic)
-            try provisionData.write(to: FileLayout.provisionURL(id: id), options: .atomic)
+            try p12Data.write(to: dir.appendingPathComponent("cert.p12"), options: .atomic)
+            try provisionData.write(to: dir.appendingPathComponent("profile.mobileprovision"), options: .atomic)
         } catch {
             try? FileManager.default.removeItem(at: dir)
             throw RMSignError.copyFailed(error.localizedDescription)
@@ -159,7 +265,8 @@ final class Store: ObservableObject {
 
     func deleteCertificate(id: UUID) {
         Keychain.delete(account: id.uuidString)
-        try? FileManager.default.removeItem(at: FileLayout.certificateDir(id: id))
+        try? FileManager.default.removeItem(at: FileLayout.newCertificateDir(id: id))
+        try? FileManager.default.removeItem(at: FileLayout.legacyCertificateDir(id: id))
         let wasDefault = certificates.first(where: { $0.id == id })?.isDefault ?? false
         certificates.removeAll { $0.id == id }
         if wasDefault, !certificates.isEmpty {
@@ -212,10 +319,12 @@ final class Store: ObservableObject {
             Keychain.delete(account: cert.id.uuidString)
         }
         let fm = FileManager.default
-        for dir in [FileLayout.certificatesDir, FileLayout.importsDir, FileLayout.signedDir] {
+        for dir in [FileLayout.certificatesDir, FileLayout.legacyCertificatesDir,
+                    FileLayout.importsDir, FileLayout.signedDir] {
             try? fm.removeItem(at: dir)
         }
         try? fm.removeItem(at: FileLayout.metadataFile)
+        try? fm.removeItem(at: FileLayout.legacyMetadataFile)
         certificates = []
         FileLayout.ensureDirectories()
         refreshFiles()

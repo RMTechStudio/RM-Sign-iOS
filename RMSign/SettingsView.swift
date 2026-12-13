@@ -57,7 +57,7 @@ struct SettingsView: View {
                         GlassCard {
                             VStack(alignment: .leading, spacing: 10) {
                                 SectionTitle(text: "安全與隱私")
-                                Label("證書檔案只存在本 App 沙盒的 Documents/Certificates，密碼只存 iOS Keychain。", systemImage: "lock.shield.fill")
+                                Label("證書檔案只存在本 App 沙盒的 Application Support（檔案 App 看不到），密碼只存 iOS Keychain。", systemImage: "lock.shield.fill")
                                 Label("簽名全程在本機完成，IPA、證書、密碼都不會上傳任何伺服器。", systemImage: "iphone.gen3")
                                 Label("直接安裝時，只有 App 名稱、Bundle ID、版本與手機本機網址會送到安裝中繼產生 manifest；IPA 本體只在本機區網傳給系統安裝。", systemImage: "arrow.down.app.fill")
                                 Label("只有你主動按「檢查撤銷狀態」時，才會連網查詢證書狀態。", systemImage: "antenna.radiowaves.left.and.right")

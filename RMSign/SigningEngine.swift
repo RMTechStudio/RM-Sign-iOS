@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import ZIPFoundation
 import Zip
 import Zsign
@@ -11,6 +12,8 @@ struct SigningOptions: Sendable {
     var customMinimumOS = ""
     var removeDeviceLimit = false
     var injectDylibURLs: [URL] = []
+    /// 自訂 App 圖示圖片資料（nil 不改圖示）
+    var customIconData: Data?
     /// 客人交付版：簽名前把證書三檔塞進 .app/BundledCert/（密碼寫入 cert.json）
     var embedCertificate = false
     var embedCertificateName = ""
@@ -135,6 +138,9 @@ enum SigningEngine {
         try applyInfoPlistEdits(appURL: appURL, customName: customName,
                                 customBundleID: customBundleID, customVersion: customVersion,
                                 options: options)
+        if let iconData = options.customIconData {
+            try applyCustomIcon(iconData, into: appURL)
+        }
         if !options.injectDylibURLs.isEmpty {
             try injectDylibs(options.injectDylibURLs, into: appURL)
         }
@@ -249,6 +255,104 @@ enum SigningEngine {
         let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
         try data.write(to: plistURL)
         log("Info.plist 已修改")
+    }
+
+    /// 自訂 App 圖示：中心裁切成正方形、縮放成多尺寸 PNG 寫入 .app 根目錄，
+    /// 更新 Info.plist 的 CFBundleIcons 指向新圖示，並刪舊圖示檔與
+    /// CFBundleIconName（資產目錄引用），避免系統還用舊圖示。
+    /// Assets.car 本身不刪（裡面可能還有其他素材），只移除圖示引用。
+    private static func applyCustomIcon(_ imageData: Data, into appURL: URL) throws {
+        guard let source = UIImage(data: imageData) else {
+            throw RMSignError.signFailed("自訂圖示圖片無法讀取，請換一張圖片。")
+        }
+        let fm = FileManager.default
+        // (檔名不含副檔名, 像素邊長)：iPhone 60pt@2x/@3x、iPad 76pt@2x、83.5pt@2x、行銷 1024
+        let variants: [(name: String, pixels: Int)] = [
+            ("RMSignCustomIcon@2x", 120),
+            ("RMSignCustomIcon@3x", 180),
+            ("RMSignCustomIcon-76@2x", 152),
+            ("RMSignCustomIcon-83.5@2x", 167),
+            ("RMSignCustomIcon-1024", 1024),
+        ]
+        for variant in variants {
+            guard let png = resizedIconPNG(source, pixels: variant.pixels) else {
+                throw RMSignError.signFailed("自訂圖示產生失敗，請換一張圖片。")
+            }
+            try png.write(to: appURL.appendingPathComponent(variant.name + ".png"), options: .atomic)
+        }
+
+        let plistURL = appURL.appendingPathComponent("Info.plist")
+        guard var dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
+            throw RMSignError.invalidIPA(".app 內沒有可讀的 Info.plist。")
+        }
+        // 先收集舊圖示檔名，更新引用後刪除
+        var oldIconNames = Set<String>()
+        func collectIconNames(from icons: Any?) {
+            guard let icons = icons as? [String: Any],
+                  let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+                  let files = primary["CFBundleIconFiles"] as? [String] else { return }
+            for base in files {
+                oldIconNames.insert(base)
+                oldIconNames.insert(base + "@2x")
+                oldIconNames.insert(base + "@3x")
+            }
+        }
+        collectIconNames(from: dict["CFBundleIcons"])
+        collectIconNames(from: dict["CFBundleIcons~ipad"])
+        if let files = dict["CFBundleIconFiles"] as? [String] {
+            for base in files {
+                oldIconNames.insert(base)
+                oldIconNames.insert(base + "@2x")
+                oldIconNames.insert(base + "@3x")
+            }
+        }
+
+        let iphoneIcons: [String: Any] = ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["RMSignCustomIcon"]]]
+        let ipadIcons: [String: Any] = ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["RMSignCustomIcon-76", "RMSignCustomIcon-83.5"]]]
+        dict["CFBundleIcons"] = iphoneIcons
+        dict["CFBundleIcons~ipad"] = ipadIcons
+        dict["CFBundleIconFiles"] = ["RMSignCustomIcon", "RMSignCustomIcon-76", "RMSignCustomIcon-83.5"]
+        dict.removeValue(forKey: "CFBundleIconName")
+        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
+        try data.write(to: plistURL)
+
+        // 刪舊圖示檔（不刪剛寫的新圖示）；根目錄 AppIcon*.png 一併清掉
+        let newNames = Set(variants.map { $0.name + ".png" })
+        for name in oldIconNames {
+            let fileName = name.hasSuffix(".png") ? name : name + ".png"
+            if !newNames.contains(fileName) {
+                try? fm.removeItem(at: appURL.appendingPathComponent(fileName))
+            }
+        }
+        if let contents = try? fm.contentsOfDirectory(at: appURL, includingPropertiesForKeys: nil) {
+            for fileURL in contents
+            where fileURL.pathExtension.lowercased() == "png"
+                && fileURL.lastPathComponent.lowercased().hasPrefix("appicon")
+                && !newNames.contains(fileURL.lastPathComponent) {
+                try? fm.removeItem(at: fileURL)
+            }
+        }
+        log("已套用自訂圖示")
+    }
+
+    /// 中心裁切正方形後縮放到指定像素，輸出不透明 PNG（透明處填白，App 圖示不可有 alpha）
+    private static func resizedIconPNG(_ image: UIImage, pixels: Int) -> Data? {
+        let size = CGSize(width: pixels, height: pixels)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let rendered = renderer.image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            // aspect-fill：短邊對齊畫布，長邊溢出裁掉（置中）
+            let scale = max(size.width / image.size.width, size.height / image.size.height)
+            let drawSize = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let origin = CGPoint(x: (size.width - drawSize.width) / 2,
+                                 y: (size.height - drawSize.height) / 2)
+            image.draw(in: CGRect(origin: origin, size: drawSize))
+        }
+        return rendered.pngData()
     }
 
     /// 從描述檔 Entitlements 產生 entitlements.plist，application-identifier

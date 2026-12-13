@@ -37,18 +37,43 @@ struct DocumentPicker: UIViewControllerRepresentable {
     }
 }
 
-/// App 沙盒內的檔案佈局。全部放在 Documents，配合 UIFileSharingEnabled 讓「檔案」App 看得到。
+/// App 沙盒內的檔案佈局。
+/// 證書與其 metadata 放在 Application Support（「檔案」App 看不到，避免 p12 被複製走）；
+/// Imports / Signed 放 Documents，配合 UIFileSharingEnabled 讓「檔案」App 看得到。
+/// 舊版證書在 Documents/Certificates，啟動時由 Store 遷移；遷移完成前
+/// p12URL/provisionURL 會 fallback 到舊路徑，確保遷移失敗也不會遺失證書。
 enum FileLayout {
     static var documents: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
-    static var certificatesDir: URL { documents.appendingPathComponent("Certificates", isDirectory: true) }
+    static var applicationSupport: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+    static var certificatesDir: URL { applicationSupport.appendingPathComponent("Certificates", isDirectory: true) }
     static var importsDir: URL { documents.appendingPathComponent("Imports", isDirectory: true) }
     static var signedDir: URL { documents.appendingPathComponent("Signed", isDirectory: true) }
-    static var metadataFile: URL { documents.appendingPathComponent("certificates.json") }
+    static var metadataFile: URL { applicationSupport.appendingPathComponent("certificates.json") }
 
-    static func certificateDir(id: UUID) -> URL {
+    /// 舊版（v1.6.0 以前）證書位置，僅供遷移與 fallback 讀取
+    static var legacyCertificatesDir: URL { documents.appendingPathComponent("Certificates", isDirectory: true) }
+    static var legacyMetadataFile: URL { documents.appendingPathComponent("certificates.json") }
+
+    /// 新匯入證書的目錄（一律寫 Application Support）
+    static func newCertificateDir(id: UUID) -> URL {
         certificatesDir.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+    static func legacyCertificateDir(id: UUID) -> URL {
+        legacyCertificatesDir.appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+    /// 解析證書目錄：新位置存在用新位置，否則 fallback 舊位置（遷移未完成/失敗時），
+    /// 兩邊都不存在回傳新位置。
+    static func certificateDir(id: UUID) -> URL {
+        let fm = FileManager.default
+        let newDir = newCertificateDir(id: id)
+        if fm.fileExists(atPath: newDir.path) { return newDir }
+        let legacyDir = legacyCertificateDir(id: id)
+        if fm.fileExists(atPath: legacyDir.path) { return legacyDir }
+        return newDir
     }
     static func p12URL(id: UUID) -> URL {
         certificateDir(id: id).appendingPathComponent("cert.p12")
