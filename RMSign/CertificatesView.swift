@@ -77,7 +77,7 @@ struct CertificatesView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "shield.slash.fill")
                         .font(.title2)
-                        .foregroundStyle(Theme.amber)
+                        .foregroundStyle(Color.orange)
                     Text("尚未匯入任何證書").font(.headline)
                 }
                 Text("按上方「匯入證書」，選擇你的 .p12 檔案與 .mobileprovision 描述檔，輸入 p12 密碼。匯入時會先驗證密碼，密碼錯誤會直接擋下。")
@@ -92,14 +92,14 @@ struct CertificatesView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.shield.fill")
-                        .foregroundStyle(Theme.orangeLight)
+                        .foregroundStyle(Color.primary)
                     Text(cert.name).font(.headline)
                     if cert.isDefault {
                         Text("預設")
                             .font(.caption2.bold())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Theme.gradient, in: Capsule())
+                            .background(Theme.accent, in: Capsule())
                     }
                     Spacer()
                 }
@@ -272,7 +272,6 @@ struct AddCertificateView: View {
                 if provisionURL == nil { provisionURL = store.pendingProvisionURL }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func field<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -281,7 +280,7 @@ struct AddCertificateView: View {
             content()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -290,7 +289,7 @@ struct AddCertificateView: View {
             Text(label).font(.caption).foregroundStyle(.secondary)
             Button(action: action) {
                 HStack(spacing: 10) {
-                    Image(systemName: icon).foregroundStyle(Theme.orangeLight)
+                    Image(systemName: icon).foregroundStyle(Color.primary)
                     Text(url?.lastPathComponent ?? "點選選擇檔案")
                         .font(.subheadline)
                         .foregroundStyle(url == nil ? .secondary : .primary)
@@ -300,7 +299,7 @@ struct AddCertificateView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 12)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(.plain)
         }

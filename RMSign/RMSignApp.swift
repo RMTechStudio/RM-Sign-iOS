@@ -8,7 +8,6 @@ struct RMSignApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
-                .preferredColorScheme(.dark)
         }
     }
 }
@@ -32,7 +31,7 @@ struct ContentView: View {
                 .tabItem { Label("設定", systemImage: "gearshape.fill") }
                 .tag(3)
         }
-        .tint(Theme.orangeLight)
+        .tint(Color.primary)
         .onOpenURL { url in
             // 從「檔案」或其他 App 用 RM 簽名開啟 .ipa / .p12 / .mobileprovision
             if let tab = store.handleIncoming(url: url) {

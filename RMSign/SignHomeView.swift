@@ -10,6 +10,8 @@ final class SigningViewModel: ObservableObject {
     @Published var stageText = ""
     @Published var errorText: String?
     @Published var resultURL: URL?
+    /// 簽名完成後的有效 App 資訊（已套用使用者修改），供直接安裝組 manifest 用
+    @Published var resultInfo: AppBundleInfo?
     @Published var selectedCertificateID: UUID?
 
     @Published var customName = ""
@@ -19,6 +21,7 @@ final class SigningViewModel: ObservableObject {
     func selectIPA(url: URL, store: Store) {
         errorText = nil
         resultURL = nil
+        resultInfo = nil
         appInfo = nil
         selectedIPAURL = url
         isInspecting = true
@@ -78,6 +81,7 @@ final class SigningViewModel: ObservableObject {
         isSigning = true
         errorText = nil
         resultURL = nil
+        resultInfo = nil
         stageText = "準備中…"
         Task {
             do {
@@ -92,6 +96,14 @@ final class SigningViewModel: ObservableObject {
                     }
                 }.value
                 resultURL = output
+                resultInfo = AppBundleInfo(
+                    displayName: customName.isEmpty ? info.displayName : customName,
+                    bundleID: customBundleID.isEmpty ? info.bundleID : customBundleID,
+                    version: customVersion.isEmpty ? info.version : customVersion,
+                    build: info.build,
+                    minimumOS: info.minimumOS,
+                    iconData: info.iconData
+                )
                 stageText = "簽名完成"
                 store.refreshFiles()
             } catch {
@@ -106,6 +118,7 @@ final class SigningViewModel: ObservableObject {
 struct SignHomeView: View {
     @EnvironmentObject var store: Store
     @StateObject private var vm = SigningViewModel()
+    @StateObject private var installer = Installer()
     @State private var showIPAImporter = false
 
     var body: some View {
@@ -133,6 +146,9 @@ struct SignHomeView: View {
                           allowedContentTypes: FileTypes.ipa,
                           allowsMultipleSelection: false) { result in
                 handlePickedIPA(result)
+            }
+            .sheet(isPresented: $installer.showInstallSheet) {
+                InstallSheetView(installer: installer)
             }
             .onChange(of: store.pendingIPASelection) { _, newValue in
                 if let url = newValue {
@@ -177,8 +193,8 @@ struct SignHomeView: View {
                 SectionTitle(text: "使用步驟")
                 stepRow(number: 1, text: "到「證書」分頁匯入 p12 + mobileprovision 並輸入密碼")
                 stepRow(number: 2, text: "在下方選擇 IPA，確認 App 資訊與要用的證書")
-                stepRow(number: 3, text: "按「開始簽名」，完成後分享或匯出已簽名 IPA")
-                stepRow(number: 4, text: "用你原有的方式安裝（簽完不能點檔案直接安裝）")
+                stepRow(number: 3, text: "按「開始簽名」，等解壓 → 簽名 → 打包完成")
+                stepRow(number: 4, text: "按「安裝到桌面」，跳出系統提示時按「安裝」就裝好了")
             }
         }
     }
@@ -187,9 +203,9 @@ struct SignHomeView: View {
         HStack(alignment: .top, spacing: 10) {
             Text("\(number)")
                 .font(.caption.bold())
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .frame(width: 22, height: 22)
-                .background(Theme.gradient, in: Circle())
+                .background(Theme.accent, in: Circle())
             Text(text).font(.subheadline).foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
@@ -216,7 +232,7 @@ struct SignHomeView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .foregroundStyle(.primary)
                         }
                     }
@@ -231,7 +247,7 @@ struct SignHomeView: View {
 
                 if let info = vm.appInfo {
                     appInfoRow(info)
-                    Divider().overlay(Color.white.opacity(0.12))
+                    Divider().overlay(Color.primary.opacity(0.12))
                     certificatePicker
                     editFields(info: info)
                     bundleWarning
@@ -257,7 +273,7 @@ struct SignHomeView: View {
                 if store.certificates.isEmpty {
                     Text("尚未匯入任何證書，請先到「證書」分頁匯入 p12 + 描述檔。")
                         .font(.caption)
-                        .foregroundStyle(Theme.amber)
+                        .foregroundStyle(Color.orange)
                 }
 
                 if let error = vm.errorText {
@@ -272,17 +288,30 @@ struct SignHomeView: View {
                         Label("簽名完成：\(result.lastPathComponent)", systemImage: "checkmark.circle.fill")
                             .font(.subheadline.bold())
                             .foregroundStyle(.green)
+                        PrimaryButton(title: "安裝到桌面", icon: "arrow.down.app.fill") {
+                            let info = vm.resultInfo
+                            installer.install(target: InstallTarget(
+                                ipaURL: result,
+                                bundleID: info?.bundleID ?? "",
+                                version: info?.version ?? "",
+                                title: info?.displayName ?? result.deletingPathExtension().lastPathComponent
+                            ))
+                        }
                         ShareLink(item: result) {
                             HStack(spacing: 8) {
                                 Image(systemName: "square.and.arrow.up")
-                                Text("分享 / 匯出已簽名 IPA").font(.headline)
+                                Text("分享 / 匯出 IPA").font(.subheadline.bold())
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .foregroundStyle(.white)
+                            .padding(.vertical, 12)
+                            .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .foregroundStyle(.primary)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(Theme.border, lineWidth: 1)
+                            )
                         }
-                        Text("檔案也已存在「已簽名」分頁與檔案 App 的 Signed 資料夾。提醒：簽完不能點檔案直接安裝，請用你原有的方式安裝。")
+                        Text("按「安裝到桌面」會跳系統安裝提示，裝好就出現在桌面。檔案也存在「已簽名」分頁，之後可隨時再安裝或匯出。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -301,7 +330,7 @@ struct SignHomeView: View {
             } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(Color.white.opacity(0.08))
+                        .fill(Theme.field)
                         .frame(width: 58, height: 58)
                     Image(systemName: "app.fill").font(.title2).foregroundStyle(.secondary)
                 }
@@ -333,7 +362,7 @@ struct SignHomeView: View {
                     }
                 }
                 .pickerStyle(.menu)
-                .tint(Theme.orangeLight)
+                .tint(Color.primary)
                 .onChange(of: vm.selectedCertificateID) { _, _ in
                     vm.applyFixedBundleIDIfNeeded(store: store)
                 }
@@ -362,7 +391,7 @@ struct SignHomeView: View {
             HStack {
                 Text(label).font(.caption).foregroundStyle(.secondary)
                 if text.wrappedValue != original {
-                    Text("已修改").font(.caption2.bold()).foregroundStyle(Theme.amber)
+                    Text("已修改").font(.caption2.bold()).foregroundStyle(Color.orange)
                 }
             }
             TextField(original, text: text)
@@ -370,7 +399,7 @@ struct SignHomeView: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
@@ -409,7 +438,7 @@ struct SignHomeView: View {
                         Spacer()
                         ShareLink(item: file.url) {
                             Image(systemName: "square.and.arrow.up")
-                                .foregroundStyle(Theme.orangeLight)
+                                .foregroundStyle(Color.primary)
                         }
                     }
                 }

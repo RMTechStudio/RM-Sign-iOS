@@ -1,42 +1,41 @@
 import SwiftUI
 
+/// 簡潔黑白灰主題：白底黑字，跟隨系統深色模式自動變黑底白字。
+/// 全部使用語意化系統顏色，不用彩色漸層或光暈；
+/// 只有狀態色（成功綠、警告橘、錯誤紅）保留在小圖示/文字。
 enum Theme {
-    static let orange = Color(red: 0.99, green: 0.38, blue: 0.02)
-    static let orangeLight = Color(red: 1.0, green: 0.60, blue: 0.16)
-    static let amber = Color(red: 1.0, green: 0.76, blue: 0.25)
-    static let bg = Color(red: 0.055, green: 0.06, blue: 0.075)
-
-    static var gradient: LinearGradient {
-        LinearGradient(colors: [amber, orangeLight, orange],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
+    /// 頁面背景：淺色白、深色黑
+    static let background = Color(.systemBackground)
+    /// 卡片背景：淺色淺灰、深色深灰
+    static let card = Color(.secondarySystemBackground)
+    /// 輸入框/內嵌區塊背景：與卡片拉開一階，淺深色都看得見邊界
+    static let field = Color(.tertiarySystemBackground)
+    /// 卡片邊框
+    static let border = Color.primary.opacity(0.08)
+    /// 主色（主按鈕底、圖示方塊）：淺色黑、深色白，自動反轉
+    static let accent = Color.primary
+    /// 主色上的文字/圖示：與 accent 相反，淺色白、深色黑
+    static let onAccent = Color(.systemBackground)
 }
 
 struct AppBackground: View {
     var body: some View {
-        ZStack {
-            Theme.bg
-            RadialGradient(colors: [Theme.orange.opacity(0.38), .clear],
-                           center: .topTrailing, startRadius: 0, endRadius: 430)
-            RadialGradient(colors: [Color.purple.opacity(0.16), .clear],
-                           center: .bottomLeading, startRadius: 0, endRadius: 470)
-            RadialGradient(colors: [Theme.amber.opacity(0.12), .clear],
-                           center: .center, startRadius: 0, endRadius: 520)
-        }
-        .ignoresSafeArea()
+        Theme.background
+            .ignoresSafeArea()
     }
 }
 
+/// 平面卡片（沿用舊名稱避免改動各 View）：淺灰/深灰底 + 細邊框，無玻璃材質
 struct GlassCard<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         content
-            .padding(16)
+            .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                    .strokeBorder(Theme.border, lineWidth: 1)
             )
     }
 }
@@ -52,7 +51,7 @@ struct KPIView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     if !icon.isEmpty {
-                        Image(systemName: icon).foregroundStyle(Theme.orangeLight)
+                        Image(systemName: icon).foregroundStyle(.primary)
                     }
                     Text(label).font(.caption).foregroundStyle(.secondary)
                 }
@@ -86,9 +85,9 @@ struct PrimaryButton: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 14)
-            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .foregroundStyle(.white)
-            .opacity(disabled ? 0.45 : 1)
+            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .foregroundStyle(Theme.onAccent)
+            .opacity(disabled ? 0.35 : 1)
         }
         .buttonStyle(.plain)
         .disabled(disabled)
@@ -108,18 +107,18 @@ struct SecondaryButton: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Theme.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .foregroundStyle(.primary)
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    .strokeBorder(Theme.border, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
     }
 }
 
-/// 頁面頂部品牌標題卡
+/// 頁面頂部品牌標題卡：平面灰卡 + 黑白反轉圖示方塊
 struct HeaderCard: View {
     var title: String
     var subtitle: String
@@ -129,11 +128,11 @@ struct HeaderCard: View {
         HStack(spacing: 14) {
             ZStack {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Theme.gradient)
+                    .fill(Theme.accent)
                     .frame(width: 58, height: 58)
                 Image(systemName: icon)
                     .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.title2.bold())
@@ -144,16 +143,12 @@ struct HeaderCard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            LinearGradient(colors: [Theme.orange.opacity(0.28), Color.white.opacity(0.05)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-        )
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Theme.orangeLight.opacity(0.35), lineWidth: 1)
+                .strokeBorder(Theme.border, lineWidth: 1)
         )
     }
 }

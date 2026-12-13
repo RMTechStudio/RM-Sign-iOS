@@ -2,7 +2,10 @@ import SwiftUI
 
 struct SignedView: View {
     @EnvironmentObject var store: Store
+    @StateObject private var installer = Installer()
     @State private var fileToDelete: StoredFile?
+    @State private var preparingInstallID: String?
+    @State private var installErrorText: String?
 
     var body: some View {
         NavigationStack {
@@ -11,15 +14,24 @@ struct SignedView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         HeaderCard(title: "已簽名 IPA",
-                                   subtitle: "簽名完成的 IPA 存在 Signed 資料夾，也可以在「檔案」App 裡找到。分享匯出後用你原有的方式安裝。",
+                                   subtitle: "簽名完成的 IPA 存在 Signed 資料夾。按「安裝到桌面」直接安裝，也可以分享匯出備份。",
                                    icon: "checkmark.seal.fill")
+
+                        if let installErrorText {
+                            GlassCard {
+                                Label(installErrorText, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
 
                         SectionTitle(text: "已簽名（\(store.signedIPAs.count)）")
                         if store.signedIPAs.isEmpty {
                             emptyCard(text: "還沒有已簽名的 IPA。到「簽名」分頁選一個 IPA 開始簽名，完成後會出現在這裡。")
                         } else {
                             ForEach(store.signedIPAs) { file in
-                                fileCard(file, icon: "checkmark.seal.fill", iconColor: .green)
+                                fileCard(file, icon: "checkmark.seal.fill", iconColor: .green, showInstall: true)
                             }
                         }
 
@@ -28,12 +40,12 @@ struct SignedView: View {
                             emptyCard(text: "還沒有匯入的 IPA。在「簽名」分頁選擇 IPA 時，會自動複製一份到 Imports 資料夾，方便之後重簽。")
                         } else {
                             ForEach(store.importedIPAs) { file in
-                                fileCard(file, icon: "tray.full.fill", iconColor: Theme.orangeLight)
+                                fileCard(file, icon: "tray.full.fill", iconColor: Color.primary, showInstall: false)
                             }
                         }
 
                         GlassCard {
-                            Label("提醒：iOS 不能點 IPA 檔案直接安裝。請把已簽名 IPA 分享匯出，用你原有的安裝方式處理。",
+                            Label("直接安裝提醒：請連上 Wi-Fi 並允許「本地網路」權限，跳出系統提示時按「安裝」，安裝期間不要關閉 RM 簽名。若提示無法安裝，通常是證書描述檔沒有包含這台裝置。",
                                   systemImage: "info.circle.fill")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -68,7 +80,33 @@ struct SignedView: View {
             } message: {
                 Text(fileToDelete?.name ?? "")
             }
+            .sheet(isPresented: $installer.showInstallSheet) {
+                InstallSheetView(installer: installer)
+            }
             .onAppear { store.refreshFiles() }
+        }
+    }
+
+    /// 已簽名舊檔：先解析 Info.plist 取得 bundle id/版本/名稱，再交給 Installer 直接安裝
+    private func startInstall(file: StoredFile) {
+        guard preparingInstallID == nil else { return }
+        preparingInstallID = file.id
+        installErrorText = nil
+        Task {
+            do {
+                let info = try await Task.detached(priority: .userInitiated) {
+                    try SigningEngine.inspect(ipaURL: file.url)
+                }.value
+                installer.install(target: InstallTarget(
+                    ipaURL: file.url,
+                    bundleID: info.bundleID,
+                    version: info.version,
+                    title: info.displayName
+                ))
+            } catch {
+                installErrorText = "讀取 IPA 資訊失敗，無法安裝：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            }
+            preparingInstallID = nil
         }
     }
 
@@ -81,7 +119,7 @@ struct SignedView: View {
         }
     }
 
-    private func fileCard(_ file: StoredFile, icon: String, iconColor: Color) -> some View {
+    private func fileCard(_ file: StoredFile, icon: String, iconColor: Color, showInstall: Bool) -> some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
@@ -96,6 +134,13 @@ struct SignedView: View {
                     }
                     Spacer(minLength: 0)
                 }
+                if showInstall {
+                    PrimaryButton(title: preparingInstallID == file.id ? "讀取 IPA 資訊中…" : "安裝到桌面",
+                                  icon: "arrow.down.app.fill",
+                                  disabled: preparingInstallID != nil) {
+                        startInstall(file: file)
+                    }
+                }
                 HStack(spacing: 10) {
                     ShareLink(item: file.url) {
                         HStack(spacing: 6) {
@@ -104,8 +149,13 @@ struct SignedView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .foregroundStyle(.white)
+                        .background(showInstall ? Theme.field : Theme.accent,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(showInstall ? Color.primary : Theme.onAccent)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Theme.border, lineWidth: showInstall ? 1 : 0)
+                        )
                     }
                     Button(role: .destructive) {
                         fileToDelete = file
