@@ -120,8 +120,9 @@ enum SigningEngine {
             }
             for entry in archive {
                 let destination = workDir.appendingPathComponent(entry.path)
-                // 防 zip 路徑穿越
-                guard destination.standardizedFileURL.path.hasPrefix(workDir.standardizedFileURL.path) else { continue }
+                // 防 zip 路徑穿越（不可用路徑前綴比對：/var 與 /private/var 符號連結
+                // 會讓所有檔案被誤跳過，2026-12-14 實測簽名找不到 Payload 即此因）
+                guard !entry.path.split(separator: "/").contains("..") else { continue }
                 if entry.type == .directory {
                     try fm.createDirectory(at: destination, withIntermediateDirectories: true)
                 } else {
