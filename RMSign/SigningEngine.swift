@@ -94,14 +94,10 @@ enum SigningEngine {
 
         // 照 Feather 的呼叫方式：名稱/BundleID/版本自己改 Info.plist，
         // entitlements 從描述檔產生後傳路徑，不傳空字串自訂欄位（實測閃退）。
-        // 移除擴展：Widget/分享擴展需要各自描述檔，用主 App 的 entitlements 簽
-        // 會導致無法安裝（2026-12-14 IG 實測）。成熟工具預設移除 PlugIns/Watch。
-        for sub in ["PlugIns", "Watch"] {
-            let dir = appURL.appendingPathComponent(sub)
-            if fm.fileExists(atPath: dir.path) {
-                try? fm.removeItem(at: dir)
-                log("已移除 \(sub)")
-            }
+        // 保留擴展（Feather 做法）：改 Bundle ID 時同步改寫擴展識別碼，
+        // 不刪 PlugIns/Watch，避免功能消失。
+        if !customBundleID.isEmpty {
+            rewriteExtensionIdentifiers(appURL: appURL, originalBundleID: originalInfo.bundleID, newBundleID: customBundleID)
         }
         // 照 Feather：先刪舊描述檔與舊簽名，Zsign 簽名時重新嵌入
         for sub in ["embedded.mobileprovision", "_CodeSignature", "com.apple.WatchPlaceholder", "SignedByEsign"] {
@@ -250,6 +246,27 @@ enum SigningEngine {
                     try? handle.write(contentsOf: Data(bytes: &newSubtype, count: 4))
                     log("arm64e 修正：\(fileURL.lastPathComponent)")
                 }
+            }
+        }
+    }
+
+    /// 改寫所有 .appex/.app（擴展與 Watch）的 Info.plist 識別碼前綴
+    private static func rewriteExtensionIdentifiers(appURL: URL, originalBundleID: String, newBundleID: String) {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: nil) else { return }
+        for case let fileURL as URL in enumerator where fileURL.lastPathComponent == "Info.plist" {
+            guard fileURL.deletingLastPathComponent() != appURL,
+                  var dict = NSDictionary(contentsOf: fileURL) as? [String: Any] else { continue }
+            var changed = false
+            for key in ["CFBundleIdentifier", "WKCompanionAppBundleIdentifier", "WKAppBundleIdentifier"] {
+                if let value = dict[key] as? String, value.hasPrefix(originalBundleID) {
+                    dict[key] = newBundleID + value.dropFirst(originalBundleID.count)
+                    changed = true
+                }
+            }
+            if changed, let data = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) {
+                try? data.write(to: fileURL)
+                log("擴展識別碼已改寫：\(fileURL.deletingLastPathComponent().lastPathComponent)")
             }
         }
     }
