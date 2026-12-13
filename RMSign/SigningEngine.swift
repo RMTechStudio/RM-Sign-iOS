@@ -124,7 +124,7 @@ enum SigningEngine {
                             p12Path: p12URL.path,
                             p12Password: password,
                             entitlementsPath: entitlementsURL.path,
-                            removeProvision: false) { success in
+                            removeProvision: true) // 此參數語意為「保留描述檔」，false 會移除導致無法驗證完整性 { success in
             completionOK = success
         }
         log("Zsign 回傳：\(ok)，completion：\(String(describing: completionOK))")
