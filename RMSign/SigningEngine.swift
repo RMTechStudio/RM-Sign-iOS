@@ -134,7 +134,7 @@ enum SigningEngine {
                             p12Path: p12URL.path,
                             p12Password: password,
                             entitlementsPath: "", // 照 Feather 預設不傳自訂 entitlements，Zsign 自行從描述檔取
-                            removeProvision: true) // 此參數語意為「保留描述檔」，false 會移除導致無法驗證完整性 { success in
+                            removeProvision: true) { success in // 此參數語意為「保留描述檔」
             completionOK = success
         }
         log("Zsign 回傳：\(ok)，completion：\(String(describing: completionOK))")
