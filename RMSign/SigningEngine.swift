@@ -108,7 +108,14 @@ enum SigningEngine {
         let entitlementsURL = try makeEntitlementsFile(provisionURL: provisionURL,
                                                         bundleID: effectiveBundleID,
                                                         in: workDir)
-        log("entitlements 已產生，呼叫 Zsign 簽名")
+        // ZIPFoundation 解壓不還原 Unix 執行權限，主程式沒 +x 會「無法驗證完整性」
+        // （2026-12-14 公車 App 實測）。簽名前把 .app 內檔案權限設為 755。
+        if let enumerator = fm.enumerator(at: appURL, includingPropertiesForKeys: nil) {
+            for case let fileURL as URL in enumerator {
+                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fileURL.path)
+            }
+        }
+        log("已設定執行權限，entitlements 已產生，呼叫 Zsign 簽名")
         progress("簽名中…（大型 App 可能需要一點時間）")
         var completionOK: Bool?
         let ok = Zsign.sign(appPath: appURL.path,
