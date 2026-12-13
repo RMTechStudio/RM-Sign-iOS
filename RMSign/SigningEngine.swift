@@ -91,16 +91,26 @@ enum SigningEngine {
         log("App 資訊：\(originalInfo.displayName) \(originalInfo.bundleID) \(originalInfo.version)")
 
 
-        log("呼叫 Zsign 簽名"); progress("簽名中…（大型 App 可能需要一點時間）")
-        // Zsign.sign 簽的是 .app bundle 資料夾路徑，不是 .ipa；回傳 Bool 表示成功與否。
+        // 照 Feather 的呼叫方式：名稱/BundleID/版本自己改 Info.plist，
+        // entitlements 從描述檔產生後傳路徑，不傳空字串自訂欄位（實測閃退）。
+        try applyInfoPlistEdits(appURL: appURL, customName: customName,
+                                customBundleID: customBundleID, customVersion: customVersion)
+        let effectiveBundleID = customBundleID.isEmpty ? originalInfo.bundleID : customBundleID
+        let entitlementsURL = try makeEntitlementsFile(provisionURL: provisionURL,
+                                                        bundleID: effectiveBundleID,
+                                                        in: workDir)
+        log("entitlements 已產生，呼叫 Zsign 簽名")
+        progress("簽名中…（大型 App 可能需要一點時間）")
+        var completionOK: Bool?
         let ok = Zsign.sign(appPath: appURL.path,
                             provisionPath: provisionURL.path,
                             p12Path: p12URL.path,
                             p12Password: password,
-                            customIdentifier: customBundleID,
-                            customName: customName,
-                            customVersion: customVersion)
-        log("Zsign 回傳：\(ok)")
+                            entitlementsPath: entitlementsURL.path,
+                            removeProvision: false) { success in
+            completionOK = success
+        }
+        log("Zsign 回傳：\(ok)，completion：\(String(describing: completionOK))")
         guard ok else {
             throw RMSignError.signFailed("Zsign 回傳失敗。")
         }
@@ -123,6 +133,51 @@ enum SigningEngine {
     }
 
     // MARK: - 內部工具
+
+    /// 修改 .app/Info.plist 的名稱、Bundle ID、版本（只改有傳入的欄位）
+    private static func applyInfoPlistEdits(appURL: URL, customName: String,
+                                            customBundleID: String, customVersion: String) throws {
+        guard !customName.isEmpty || !customBundleID.isEmpty || !customVersion.isEmpty else { return }
+        let plistURL = appURL.appendingPathComponent("Info.plist")
+        guard var dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
+            throw RMSignError.invalidIPA(".app 內沒有可讀的 Info.plist。")
+        }
+        if !customName.isEmpty {
+            dict["CFBundleDisplayName"] = customName
+            dict["CFBundleName"] = customName
+        }
+        if !customBundleID.isEmpty { dict["CFBundleIdentifier"] = customBundleID }
+        if !customVersion.isEmpty { dict["CFBundleShortVersionString"] = customVersion }
+        let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
+        try data.write(to: plistURL)
+        log("Info.plist 已修改")
+    }
+
+    /// 從描述檔 Entitlements 產生 entitlements.plist，application-identifier
+    /// 與 keychain-access-groups 換成目標 Bundle ID。
+    private static func makeEntitlementsFile(provisionURL: URL, bundleID: String, in workDir: URL) throws -> URL {
+        let data = try Data(contentsOf: provisionURL)
+        guard let text = String(data: data, encoding: .isoLatin1),
+              let start = text.range(of: "<?xml"),
+              let end = text.range(of: "</plist>"),
+              let xmlData = String(text[start.lowerBound..<end.upperBound]).data(using: .isoLatin1),
+              let plist = try PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any],
+              var entitlements = plist["Entitlements"] as? [String: Any] else {
+            throw RMSignError.invalidIPA("描述檔解析失敗，無法產生 entitlements。")
+        }
+        let teamID = (plist["TeamIdentifier"] as? [String])?.first ?? ""
+        if !teamID.isEmpty {
+            entitlements["application-identifier"] = "\(teamID).\(bundleID)"
+            entitlements["com.apple.developer.team-identifier"] = teamID
+            if entitlements["keychain-access-groups"] != nil {
+                entitlements["keychain-access-groups"] = ["\(teamID).\(bundleID)"]
+            }
+        }
+        let outURL = workDir.appendingPathComponent("entitlements.plist")
+        let outData = try PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
+        try outData.write(to: outURL)
+        return outURL
+    }
 
     private static func makeTempDir(prefix: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
