@@ -1,0 +1,103 @@
+name: RMSign
+options:
+  bundleIdPrefix: com.cpmrm
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+# 注意：以下只是宣告遠端 Swift Package 依賴，宣告本身不會下載或執行任何外部程式碼。
+# Zsign-Package 的 Package.swift 使用 unsafeFlags，SwiftPM 規定這類套件只能用 branch / revision 引用，不能用 version。
+packages:
+  Zsign:
+    url: https://github.com/khcrysalis/Zsign-Package
+    # 鎖定固定 commit，避免上游更新未經審查就自動進入編譯（簽名 App 會接觸 p12 私鑰）
+    revision: c4ba9da4283031c07efa03bce42c4b8602d22e73
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: 0.9.19
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  RMSign:
+    type: application
+    platform: iOS
+    sources:
+      - path: RMSign
+    dependencies:
+      - package: Zsign
+        product: Zsign
+      - package: ZIPFoundation
+        product: ZIPFoundation
+    info:
+      path: RMSign/Info.plist
+      properties:
+        CFBundleDisplayName: RM 簽名
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        # 讓「檔案」App 看得到 Documents 內容（Signed / Imports / Certificates）
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # 宣告可由本 App 開啟的檔案類型：.ipa / .p12 / .mobileprovision
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: iOS App 封裝檔
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.cpmrm.rmsign.ipa
+          - CFBundleTypeName: PKCS#12 證書
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.cpmrm.rmsign.p12
+          - CFBundleTypeName: iOS 描述檔
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.cpmrm.rmsign.mobileprovision
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.cpmrm.rmsign.ipa
+            UTTypeDescription: iOS App 封裝檔 (IPA)
+            UTTypeConformsTo:
+              - public.data
+              - public.archive
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ipa
+              public.mime-type:
+                - application/octet-stream
+          - UTTypeIdentifier: com.cpmrm.rmsign.p12
+            UTTypeDescription: PKCS#12 證書 (P12)
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - p12
+              public.mime-type:
+                - application/x-pkcs12
+          - UTTypeIdentifier: com.cpmrm.rmsign.mobileprovision
+            UTTypeDescription: iOS 描述檔 (Mobile Provisioning Profile)
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - mobileprovision
+              public.mime-type:
+                - application/octet-stream
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cpmrm.RMSign
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: true
+schemes:
+  RMSign:
+    build:
+      targets:
+        RMSign: all
+    archive:
+      config: Release
