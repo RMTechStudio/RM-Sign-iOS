@@ -262,10 +262,11 @@ struct AddCertificateView: View {
                     Button("取消") { dismiss() }
                 }
             }
-            .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: pickerTarget == .p12 ? FileTypes.p12 : FileTypes.mobileprovision,
-                          allowsMultipleSelection: false) { result in
-                handlePicked(result)
+            .sheet(isPresented: $showImporter) {
+                DocumentPicker { url in
+                    handlePicked(.success([url]))
+                }
+                .ignoresSafeArea()
             }
             .onAppear {
                 if p12URL == nil { p12URL = store.pendingP12URL }

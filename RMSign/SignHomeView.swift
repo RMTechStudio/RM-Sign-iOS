@@ -142,10 +142,11 @@ struct SignHomeView: View {
             }
             .navigationTitle("簽名")
             .navigationBarTitleDisplayMode(.inline)
-            .fileImporter(isPresented: $showIPAImporter,
-                          allowedContentTypes: FileTypes.ipa,
-                          allowsMultipleSelection: false) { result in
-                handlePickedIPA(result)
+            .sheet(isPresented: $showIPAImporter) {
+                DocumentPicker { url in
+                    handlePickedIPA(.success([url]))
+                }
+                .ignoresSafeArea()
             }
             .sheet(isPresented: $installer.showInstallSheet) {
                 InstallSheetView(installer: installer)

@@ -1,5 +1,35 @@
 import Foundation
+import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
+
+/// UIKit 文件選取器（取代 SwiftUI fileImporter）。
+/// 2026-12-14 實機：fileImporter 在匯入證書 sheet 內點任何檔案都沒反應，
+/// 改用 UIDocumentPickerViewController 直接呈現，asCopy 讓系統先把檔案
+/// 複製進 App 沙盒暫存，避免 security-scoped / iCloud 佔位檔讀不到。
+struct DocumentPicker: UIViewControllerRepresentable {
+    var onPick: (URL) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (URL) -> Void
+        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            if let url = urls.first { onPick(url) }
+        }
+    }
+}
 
 /// App 沙盒內的檔案佈局。全部放在 Documents，配合 UIFileSharingEnabled 讓「檔案」App 看得到。
 enum FileLayout {
