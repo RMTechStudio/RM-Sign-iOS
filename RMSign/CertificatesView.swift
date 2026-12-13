@@ -311,7 +311,7 @@ struct AddCertificateView: View {
         case .success(let urls):
             guard let url = urls.first else { return }
             let expected = pickerTarget == .p12 ? "p12" : "mobileprovision"
-            guard url.pathExtension.lowercased() == expected else {
+            guard FileTypes.normalizedExtension(of: url) == expected else {
                 errorText = RMSignError.wrongExtension(expected: expected,
                                                       got: url.pathExtension.lowercased()).errorDescription
                 return

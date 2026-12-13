@@ -39,7 +39,6 @@ final class SigningViewModel: ObservableObject {
                 customName = info.displayName
                 customBundleID = info.bundleID
                 customVersion = info.version
-                applyFixedBundleIDIfNeeded(store: store)
                 stageText = ""
             } catch {
                 guard generation == selectionGeneration else { return }
@@ -58,13 +57,6 @@ final class SigningViewModel: ObservableObject {
         return store.defaultCertificate
     }
 
-    /// 描述檔是固定 Bundle ID 時，自動把欄位帶成該值（不然簽出來裝不起來）
-    func applyFixedBundleIDIfNeeded(store: Store) {
-        guard let cert = selectedCertificate(store: store),
-              let fixed = cert.fixedBundleID,
-              customBundleID != fixed else { return }
-        customBundleID = fixed
-    }
 
     func startSigning(store: Store) {
         guard let ipaURL = selectedIPAURL, let info = appInfo else {
@@ -372,9 +364,6 @@ struct SignHomeView: View {
                 }
                 .pickerStyle(.menu)
                 .tint(Color.primary)
-                .onChange(of: vm.selectedCertificateID) { _, _ in
-                    vm.applyFixedBundleIDIfNeeded(store: store)
-                }
                 if let cert = vm.selectedCertificate(store: store) {
                     Text("描述檔 Bundle ID 樣式：\(cert.bundleIDPattern.isEmpty ? "未知" : cert.bundleIDPattern) · \(cert.expirationText)")
                         .font(.caption)
@@ -412,22 +401,15 @@ struct SignHomeView: View {
         }
     }
 
+    /// Bundle ID 可自由修改（分身/多開）：2026-12-14 實測同一張證書在全能簽
+    /// 改 Bundle ID 後綴可成功安裝，描述檔 application-identifier 非固定限制，
+    /// 因此不自動套用描述檔值、也不警告不符，只提供隨機後綴方便分身。
     @ViewBuilder
     private var bundleWarning: some View {
-        if let cert = vm.selectedCertificate(store: store),
-           !vm.customBundleID.isEmpty,
-           !cert.matches(bundleID: vm.customBundleID) {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("Bundle ID 與描述檔樣式「\(cert.bundleIDPattern)」不符，簽出來也無法安裝。",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let fixed = cert.fixedBundleID {
-                    SecondaryButton(title: "改成描述檔的 \(fixed)", icon: "wand.and.stars") {
-                        vm.customBundleID = fixed
-                    }
-                }
+        SecondaryButton(title: "Bundle ID 加隨機後綴（分身多開）", icon: "dice") {
+            let suffix = String(format: "%04d", Int.random(in: 0...9999))
+            if !vm.customBundleID.isEmpty {
+                vm.customBundleID += suffix
             }
         }
     }

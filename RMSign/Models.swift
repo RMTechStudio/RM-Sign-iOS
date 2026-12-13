@@ -178,6 +178,21 @@ enum FileTypes {
     static var ipa: [UTType] { types(forExtension: "ipa") }
     static var p12: [UTType] { types(forExtension: "p12") }
     static var mobileprovision: [UTType] { types(forExtension: "mobileprovision") }
+
+    /// 正規化副檔名：下載/轉傳常變成 .ipa4、.ipa.1、.IPA 等，一律視為 ipa。
+    static func normalizedExtension(of url: URL) -> String {
+        var ext = url.pathExtension.lowercased()
+        while let last = ext.last, last.isNumber || last == "." || last == " " { ext.removeLast() }
+        if ["ipa", "p12", "mobileprovision"].contains(ext) { return ext }
+        let name = url.lastPathComponent.lowercased()
+        for known in ["mobileprovision", "p12", "ipa"] {
+            if name.range(of: "\\." + known + "([ .][0-9]+)?$", options: .regularExpression) != nil
+                || name.range(of: "\\." + known + "[0-9]+$", options: .regularExpression) != nil {
+                return known
+            }
+        }
+        return ext
+    }
 }
 
 enum RMSignError: LocalizedError {

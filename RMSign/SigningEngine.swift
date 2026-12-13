@@ -10,9 +10,30 @@ enum SigningEngine {
 
     /// 解壓到暫存並解析 .app 的 Info.plist，給 UI 預覽用。暫存目錄用完由呼叫端刪除。
     static func inspect(ipaURL: URL) throws -> AppBundleInfo {
+        // 只抽 Info.plist 與圖示，不整包解壓：349MB 級 IPA 預覽時全解壓
+        // 會累積記憶體壓力，之後簽名解壓容易被系統殺掉閃退。
+        let fm = FileManager.default
         let workDir = try makeTempDir(prefix: "inspect")
-        defer { try? FileManager.default.removeItem(at: workDir) }
-        let appURL = try extractAppBundle(ipaURL: ipaURL, into: workDir)
+        defer { try? fm.removeItem(at: workDir) }
+        guard let archive = Archive(url: ipaURL, accessMode: .read) else {
+            throw RMSignError.unzipFailed("無法開啟 IPA（zip）檔案。")
+        }
+        var appDirName: String?
+        for entry in archive {
+            let parts = entry.path.split(separator: "/").map(String.init)
+            guard parts.count >= 3, parts[0] == "Payload", parts[1].hasSuffix(".app") else { continue }
+            let fileName = parts.last ?? ""
+            let isInfoPlist = parts.count == 3 && fileName == "Info.plist"
+            let isIcon = parts.count == 3 && fileName.lowercased().hasSuffix(".png")
+                && fileName.lowercased().contains("appicon")
+            guard isInfoPlist || isIcon else { continue }
+            appDirName = parts[1]
+            let destination = workDir.appendingPathComponent(entry.path)
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try archive.extract(entry, to: destination)
+        }
+        guard let appDirName else { throw RMSignError.noAppBundle }
+        let appURL = workDir.appendingPathComponent("Payload").appendingPathComponent(appDirName)
         return try readAppInfo(appURL: appURL)
     }
 
@@ -34,10 +55,6 @@ enum SigningEngine {
             throw RMSignError.certificateFilesMissing
         }
 
-        // 簽名前先擋下 Bundle ID 與描述檔不符的情況，錯誤訊息比簽完才發現裝不起來清楚
-        if !customBundleID.isEmpty, !certificate.matches(bundleID: customBundleID) {
-            throw RMSignError.bundleIDMismatch(pattern: certificate.bundleIDPattern, bundleID: customBundleID)
-        }
 
         let workDir = try makeTempDir(prefix: "sign")
         defer { try? fm.removeItem(at: workDir) }
@@ -46,9 +63,6 @@ enum SigningEngine {
         let appURL = try extractAppBundle(ipaURL: ipaURL, into: workDir)
         let originalInfo = try readAppInfo(appURL: appURL)
 
-        if customBundleID.isEmpty, !certificate.matches(bundleID: originalInfo.bundleID) {
-            throw RMSignError.bundleIDMismatch(pattern: certificate.bundleIDPattern, bundleID: originalInfo.bundleID)
-        }
 
         progress("簽名中…（大型 App 可能需要一點時間）")
         // Zsign.sign 簽的是 .app bundle 資料夾路徑，不是 .ipa；回傳 Bool 表示成功與否。
@@ -100,7 +114,23 @@ enum SigningEngine {
             throw RMSignError.invalidIPA("找不到 IPA 檔案，可能已被刪除。")
         }
         do {
-            try fm.unzipItem(at: ipaURL, to: workDir)
+            // 逐檔串流解壓，避免 unzipItem 對大型 IPA 的記憶體尖峰導致閃退
+            guard let archive = Archive(url: ipaURL, accessMode: .read) else {
+                throw RMSignError.unzipFailed("無法開啟 IPA（zip）檔案。")
+            }
+            for entry in archive {
+                let destination = workDir.appendingPathComponent(entry.path)
+                // 防 zip 路徑穿越
+                guard destination.standardizedFileURL.path.hasPrefix(workDir.standardizedFileURL.path) else { continue }
+                if entry.type == .directory {
+                    try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+                } else {
+                    try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    _ = try archive.extract(entry, to: destination)
+                }
+            }
+        } catch let error as RMSignError {
+            throw error
         } catch {
             throw RMSignError.unzipFailed(error.localizedDescription)
         }

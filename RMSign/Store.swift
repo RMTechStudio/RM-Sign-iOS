@@ -56,7 +56,7 @@ final class Store: ObservableObject {
             return []
         }
         return urls
-            .filter { $0.pathExtension.lowercased() == "ipa" }
+            .filter { FileTypes.normalizedExtension(of: $0) == "ipa" }
             .map { url in
                 let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 return StoredFile(url: url,
@@ -139,7 +139,7 @@ final class Store: ObservableObject {
     /// 把外部 IPA 複製進 Documents/Imports（已在 Imports 內則直接回傳原路徑）
     @discardableResult
     func importIPA(from url: URL) throws -> URL {
-        guard url.pathExtension.lowercased() == "ipa" else {
+        guard FileTypes.normalizedExtension(of: url) == "ipa" else {
             throw RMSignError.wrongExtension(expected: "ipa", got: url.pathExtension.lowercased())
         }
         if url.deletingLastPathComponent().path == FileLayout.importsDir.path {
@@ -148,7 +148,12 @@ final class Store: ObservableObject {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         FileLayout.ensureDirectories()
-        let destination = FileLayout.uniqueURL(in: FileLayout.importsDir, fileName: url.lastPathComponent)
+        var importName = url.lastPathComponent
+        if url.pathExtension.lowercased() != "ipa" {
+            // .ipa4 之類匯入後統一改回 .ipa，後續清單/簽名才認得
+            importName = (importName as NSString).deletingPathExtension + ".ipa"
+        }
+        let destination = FileLayout.uniqueURL(in: FileLayout.importsDir, fileName: importName)
         do {
             try FileManager.default.copyItem(at: url, to: destination)
         } catch {
@@ -182,7 +187,7 @@ final class Store: ObservableObject {
 
     /// 回傳應該切換到的分頁 index（0 簽名、1 證書），無法處理回傳 nil
     func handleIncoming(url: URL) -> Int? {
-        switch url.pathExtension.lowercased() {
+        switch FileTypes.normalizedExtension(of: url) {
         case "ipa":
             if let copied = try? importIPA(from: url) {
                 pendingIPASelection = copied
