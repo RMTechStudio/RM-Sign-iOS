@@ -159,13 +159,19 @@ enum SigningEngine {
                             p12Path: p12URL.path,
                             p12Password: password,
                             entitlementsPath: "", // 照 Feather 預設不傳自訂 entitlements，Zsign 自行從描述檔取
-                            removeProvision: true) { success in // 此參數語意為「保留描述檔」
+                            removeProvision: false) { success in // false=保留 embedded.mobileprovision（實測 true 會移除，客人裝不了）
             completionOK = success
         }
         log(L("Zsign 回傳：%@，completion：%@", String(describing: (ok)), String(describing: (String(describing: completionOK)))))
         guard ok else {
             throw RMSignError.signFailed(L("Zsign 回傳失敗。"))
         }
+        // 簽後檢查：embedded.mobileprovision 必須存在，否則沒裝過描述檔的裝置會完整性驗證失敗
+        let embeddedProvision = appURL.appendingPathComponent("embedded.mobileprovision")
+        guard fm.fileExists(atPath: embeddedProvision.path) else {
+            throw RMSignError.signFailed(L("簽名後缺少 embedded.mobileprovision，已停止打包。"))
+        }
+        log(L("已確認 embedded.mobileprovision 存在"))
 
         log(L("打包中")); progress(L("打包已簽名 IPA 中…"))
         FileLayout.ensureDirectories()
