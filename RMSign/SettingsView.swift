@@ -372,6 +372,7 @@ struct SettingsView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     Picker(L("客人證書"), selection: $deliveryCertID) {
+                        Text(L("請選擇")).tag(Optional<UUID>.none)
                         ForEach(store.certificates) { cert in
                             Text(cert.isDefault ? L("%@（預設）", String(describing: (cert.name))) : cert.name)
                                 .tag(Optional(cert.id))
@@ -379,6 +380,19 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.menu)
                     .tint(Color.primary)
+                    if let cert = selectedDeliveryCert {
+                        Label(L("已選：%@，到期 %@，綁定 %@ 台裝置",
+                                cert.name, cert.expirationText,
+                                deliveryDeviceCountText(cert)),
+                              systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Label(L("請選擇客人證書"), systemImage: "exclamationmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 SecondaryButton(title: deliveryIPAURL.map { "IPA：\($0.lastPathComponent)" } ?? L("選擇未簽名 RM 簽名 IPA"),
                                 icon: "doc.zipper") {
@@ -399,7 +413,7 @@ struct SettingsView: View {
                 }
                 PrimaryButton(title: isMakingDelivery ? L("製作中…") : L("製作客人交付版"),
                               icon: "gift.fill",
-                              disabled: isMakingDelivery || store.certificates.isEmpty || deliveryIPAURL == nil) {
+                              disabled: isMakingDelivery || selectedDeliveryCert == nil || deliveryIPAURL == nil) {
                     makeDelivery()
                 }
                 if let deliveryResultURL {
@@ -459,11 +473,27 @@ struct SettingsView: View {
         }
     }
 
+    /// 明確選定的客人證書；未選回 nil，絕不 fallback 到預設證書
+    ///（用自己的證書簽交付版，客人裝置不在描述檔內會驗證失敗）。
+    private var selectedDeliveryCert: CertificateSet? {
+        guard let deliveryCertID else { return nil }
+        return store.certificates.first(where: { $0.id == deliveryCertID })
+    }
+
+    /// 綁定裝置數：metadata 沒存時即時解析描述檔，解析不到顯示未知。
+    private func deliveryDeviceCountText(_ cert: CertificateSet) -> String {
+        if let devices = cert.provisionedDevices { return String(devices.count) }
+        if let data = try? Data(contentsOf: FileLayout.provisionURL(id: cert.id)),
+           let parsed = ProvisionParser.parse(data: data) {
+            return String(parsed.provisionedDevices.count)
+        }
+        return L("未知")
+    }
+
     private func makeDelivery() {
         guard let ipaURL = deliveryIPAURL else { return }
-        let cert = store.certificates.first(where: { $0.id == deliveryCertID }) ?? store.defaultCertificate
-        guard let cert else {
-            deliveryError = L("尚未匯入證書。")
+        guard let cert = selectedDeliveryCert else {
+            deliveryError = L("請選擇客人證書")
             return
         }
         guard let password = store.password(for: cert) else {
