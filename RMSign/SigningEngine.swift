@@ -166,8 +166,14 @@ enum SigningEngine {
         guard ok else {
             throw RMSignError.signFailed(L("Zsign 回傳失敗。"))
         }
-        // 簽後檢查：embedded.mobileprovision 必須存在，否則沒裝過描述檔的裝置會完整性驗證失敗
+        // 此 Zsign wrapper 不嵌入描述檔（removeProvision true/false 實測都缺），
+        // 簽後自行補入；embedded.mobileprovision 不在 CodeResources 封簽範圍，不破壞簽名。
+        // 缺了它，沒裝過描述檔的裝置會完整性驗證失敗。
         let embeddedProvision = appURL.appendingPathComponent("embedded.mobileprovision")
+        if !fm.fileExists(atPath: embeddedProvision.path) {
+            try? fm.copyItem(at: provisionURL, to: embeddedProvision)
+            log(L("已補入 embedded.mobileprovision"))
+        }
         guard fm.fileExists(atPath: embeddedProvision.path) else {
             throw RMSignError.signFailed(L("簽名後缺少 embedded.mobileprovision，已停止打包。"))
         }
