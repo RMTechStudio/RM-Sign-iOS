@@ -58,6 +58,12 @@ enum SigningEngine {
         // 只抽 Info.plist 與圖示，不整包解壓：349MB 級 IPA 預覽時全解壓
         // 會累積記憶體壓力，之後簽名解壓容易被系統殺掉閃退。
         let fm = FileManager.default
+        // 選檔器 asCopy 檔案在沙盒內不需授權，但外部開啟的檔案要 security-scoped
+        let accessed = ipaURL.startAccessingSecurityScopedResource()
+        defer { if accessed { ipaURL.stopAccessingSecurityScopedResource() } }
+        guard fm.fileExists(atPath: ipaURL.path) else {
+            throw RMSignError.invalidIPA(L("找不到 IPA 檔案，可能已被刪除。"))
+        }
         let workDir = try makeTempDir(prefix: "inspect")
         defer { try? fm.removeItem(at: workDir) }
         guard let archive = Archive(url: ipaURL, accessMode: .read) else {
@@ -213,7 +219,12 @@ enum SigningEngine {
             ? FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
             : options.outputFileName
         let outputDir = options.outputDirectory ?? FileLayout.signedDir
-        try? fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        do {
+            try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        } catch {
+            throw RMSignError.zipFailed(
+                L("建立輸出資料夾失敗：%@", String(describing: (error.localizedDescription))))
+        }
         let destination = outputDir.appendingPathComponent(outputName)
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
         // 先打包到暫存檔，成功才取代同名舊檔；打包失敗不毀掉上一份好的
@@ -637,24 +648,52 @@ enum SigningEngine {
         return dir
     }
 
-    /// 解壓 IPA 到 workDir，回傳 Payload/*.app 的路徑
+    /// 解壓 IPA 到 workDir，回傳 Payload/*.app 的路徑。
+    /// 先把輸入複製成暫存 input.ipa 再解壓：Zip 函式庫只認登記過的副檔名，
+    /// 下載/轉傳變體（.ipa 2、.ipa.1、.ipa4）直接解壓會丟 ZipError error 0
+    /// （2026-12-15 交付製作實測；inspect 用 ZIPFoundation 不查副檔名所以預覽正常）。
+    /// 複製同時避開 security-scoped 與選檔器暫存檔被系統清掉的問題。
     private static func extractAppBundle(ipaURL: URL, into workDir: URL) throws -> URL {
         let fm = FileManager.default
+        let accessed = ipaURL.startAccessingSecurityScopedResource()
+        defer { if accessed { ipaURL.stopAccessingSecurityScopedResource() } }
         guard fm.fileExists(atPath: ipaURL.path) else {
             throw RMSignError.invalidIPA(L("找不到 IPA 檔案，可能已被刪除。"))
         }
+        let inputSize = (try? fm.attributesOfItem(atPath: ipaURL.path)[.size] as? Int64) ?? -1
+        guard inputSize != 0 else {
+            throw RMSignError.invalidIPA(L("IPA 檔案是空的（0 bytes），請重新下載或重新選擇。"))
+        }
+        do {
+            try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        } catch {
+            throw RMSignError.invalidIPA(L("建立暫存目錄失敗：%@", String(describing: (error.localizedDescription))))
+        }
+        let stagedIPA = workDir.appendingPathComponent("input.ipa")
+        do {
+            try? fm.removeItem(at: stagedIPA)
+            try fm.copyItem(at: ipaURL, to: stagedIPA)
+        } catch {
+            throw RMSignError.unzipFailed(
+                L("複製 IPA 到暫存失敗：%@（檔案可能已被移動或刪除，請重新選擇 IPA）",
+                  String(describing: (error.localizedDescription))))
+        }
+        log(L("已複製 IPA 到暫存 input.ipa（原檔名 %@，%@ bytes）",
+              String(describing: (ipaURL.lastPathComponent)), String(describing: (inputSize))))
         do {
             // 照 Feather 用 Zip 函式庫解壓（保留執行權限，ZIPFoundation 會遺失，
             // 2026-12-14 實測「無法驗證完整性」）。
             Zip.addCustomFileExtension("ipa")
-            try Zip.unzipFile(ipaURL, destination: workDir, overwrite: true, password: nil, progress: nil)
+            try Zip.unzipFile(stagedIPA, destination: workDir, overwrite: true, password: nil, progress: nil)
             log(L("Zip 解壓完成"))
         } catch let error as RMSignError {
             log(L("解壓失敗：%@", String(describing: (error.localizedDescription))))
             throw error
         } catch {
-            log(L("解壓失敗：%@", String(describing: (error.localizedDescription))))
-            throw RMSignError.unzipFailed(error.localizedDescription)
+            log(L("解壓失敗：%@", String(describing: (error))))
+            throw RMSignError.unzipFailed(
+                L("Zip 解壓失敗（%@），檔案可能已損壞或不是完整 IPA，請重新下載後再試。",
+                  String(describing: (error))))
         }
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
         guard let contents = try? fm.contentsOfDirectory(at: payloadDir, includingPropertiesForKeys: nil) else {
