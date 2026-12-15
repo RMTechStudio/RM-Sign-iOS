@@ -10,6 +10,7 @@ struct SettingsView: View {
     // 製作客人交付版
     @State private var deliveryCertID: UUID?
     @State private var deliveryIPAURL: URL?
+    @State private var deliveryIPAInfo: String?
     @State private var showDeliveryPicker = false
     @State private var isMakingDelivery = false
     @State private var deliveryStage = ""
@@ -247,7 +248,18 @@ struct SettingsView: View {
                 DocumentPicker(isPresented: $showDeliveryPicker) { url in
                     if FileTypes.normalizedExtension(of: url) == "ipa" {
                         deliveryIPAURL = url
+                        deliveryIPAInfo = nil
                         deliveryError = nil
+                        let infoBinding = $deliveryIPAInfo
+                        Task.detached(priority: .userInitiated) {
+                            let info = try? SigningEngine.inspect(ipaURL: url)
+                            await MainActor.run {
+                                if let info {
+                                    infoBinding.wrappedValue = L("輸入 IPA：%@ %@（%@）",
+                                                                info.displayName, info.version, info.bundleID)
+                                }
+                            }
+                        }
                     } else {
                         deliveryError = RMSignError.wrongExtension(expected: "ipa",
                                                                   got: url.pathExtension.lowercased()).errorDescription
@@ -397,6 +409,12 @@ struct SettingsView: View {
                 SecondaryButton(title: deliveryIPAURL.map { "IPA：\($0.lastPathComponent)" } ?? L("選擇未簽名 RM 簽名 IPA"),
                                 icon: "doc.zipper") {
                     showDeliveryPicker = true
+                }
+                if let deliveryIPAInfo {
+                    Label(deliveryIPAInfo, systemImage: "info.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Label(L("交付版 IPA 內含客人的 p12 與密碼，安裝連結請勿公開；個人證書綁客人 UDID，其他裝置無法使用。"),
                       systemImage: "exclamationmark.triangle.fill")

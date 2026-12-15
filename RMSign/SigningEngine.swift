@@ -97,10 +97,20 @@ enum SigningEngine {
         let ipaSize = (try? fm.attributesOfItem(atPath: ipaURL.path)[.size] as? Int64) ?? -1
         log(L("開始簽名：%@（%@ bytes）", String(describing: (ipaURL.lastPathComponent)), String(describing: (ipaSize))))
         log(L("自訂名稱=%@ BundleID=%@ 版本=%@", String(describing: (customName)), String(describing: (customBundleID)), String(describing: (customVersion))))
+        let password = password.trimmingCharacters(in: .whitespacesAndNewlines)
         let p12URL = FileLayout.p12URL(id: certificate.id)
         let provisionURL = FileLayout.provisionURL(id: certificate.id)
         guard fm.fileExists(atPath: p12URL.path), fm.fileExists(atPath: provisionURL.path) else {
             throw RMSignError.certificateFilesMissing
+        }
+        // 簽名前先擋配錯組/過期，不要簽完才在客人手機完整性失敗
+        if let provisionData = try? Data(contentsOf: provisionURL),
+           let provision = ProvisionParser.parse(data: provisionData) {
+            try ProvisionParser.validatePairing(subject: certificate.certSubject, provision: provision)
+            try ProvisionParser.validateNotExpired(provision)
+        } else if let expiration = certificate.expirationDate, expiration < Date() {
+            throw RMSignError.certificateExpired(
+                expiration.formatted(date: .abbreviated, time: .omitted))
         }
 
 
@@ -166,6 +176,15 @@ enum SigningEngine {
         guard ok else {
             throw RMSignError.signFailed(L("Zsign 回傳失敗。"))
         }
+        guard completionOK == true else {
+            throw RMSignError.signFailed(L("Zsign 簽名未完成（completion 非成功），已停止打包。"))
+        }
+        // 簽後完整性自檢：CodeResources 沒生成代表半失敗，不產出裝不了的 IPA
+        let codeResources = appURL.appendingPathComponent("_CodeSignature/CodeResources")
+        guard fm.fileExists(atPath: codeResources.path) else {
+            throw RMSignError.signFailed(L("簽名後缺少 _CodeSignature/CodeResources，已停止打包。"))
+        }
+        log(L("已確認簽名完整性（CodeResources 存在）"))
         // 此 Zsign wrapper 不嵌入描述檔（removeProvision true/false 實測都缺），
         // 簽後自行補入；embedded.mobileprovision 不在 CodeResources 封簽範圍，不破壞簽名。
         // 缺了它，沒裝過描述檔的裝置會完整性驗證失敗。
@@ -185,13 +204,20 @@ enum SigningEngine {
             ? FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
             : options.outputFileName
         let destination = FileLayout.signedDir.appendingPathComponent(outputName)
-        // 同名舊檔直接取代，避免 Signed 資料夾越積越多
-        try? fm.removeItem(at: destination)
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
+        // 先打包到暫存檔，成功才取代同名舊檔；打包失敗不毀掉上一份好的
+        let tempOutput = FileLayout.signedDir
+            .appendingPathComponent(".tmp-\(UUID().uuidString).ipa")
         do {
             // shouldKeepParent: true 確保 zip 根目錄是 Payload/，符合 IPA 結構
-            try Zip.zipFiles(paths: [payloadDir], zipFilePath: destination, password: nil, progress: nil)
+            try Zip.zipFiles(paths: [payloadDir], zipFilePath: tempOutput, password: nil, progress: nil)
+            if fm.fileExists(atPath: destination.path) {
+                _ = try fm.replaceItemAt(destination, withItemAt: tempOutput)
+            } else {
+                try fm.moveItem(at: tempOutput, to: destination)
+            }
         } catch {
+            try? fm.removeItem(at: tempOutput)
             throw RMSignError.zipFailed(error.localizedDescription)
         }
         log(L("完成：%@", String(describing: (destination.lastPathComponent)))); progress(L("完成"))
@@ -207,6 +233,12 @@ enum SigningEngine {
                                      certificate: CertificateSet,
                                      password: String,
                                      progress: @escaping @Sendable (String) -> Void) throws -> URL {
+        // 先驗輸入身分：選錯成別的 App 會產出不會自動匯入證書的交付版
+        let inputInfo = try inspect(ipaURL: ipaURL)
+        guard inputInfo.bundleID == "com.cpmrm.RMSign" else {
+            throw RMSignError.deliveryWrongApp(bundleID: inputInfo.bundleID)
+        }
+        log(L("客人交付版輸入版本：%@", inputInfo.version))
         var options = SigningOptions()
         options.embedCertificate = true
         options.embedCertificateName = certificate.name

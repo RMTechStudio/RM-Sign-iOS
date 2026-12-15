@@ -173,6 +173,8 @@ struct ProvisionInfo {
     var deviceSummary: String
     var uuid: String?
     var provisionedDevices: [String] = []
+    /// 描述檔團隊 ID（TeamIdentifier / entitlements team-identifier），配對檢查用
+    var teamIdentifier: String?
 }
 
 /// Documents 內的一個 .ipa 檔案（匯入或已簽名）
@@ -240,6 +242,9 @@ enum RMSignError: LocalizedError {
     case certificateFilesMissing
     case passwordMissing
     case bundleIDMismatch(pattern: String, bundleID: String)
+    case certificateMismatch(p12Team: String, provisionTeam: String)
+    case certificateExpired(String)
+    case deliveryWrongApp(bundleID: String)
 
     var errorDescription: String? {
         switch self {
@@ -269,6 +274,12 @@ enum RMSignError: LocalizedError {
             return L("Keychain 裡找不到這組證書的密碼，請刪除後重新匯入證書。")
         case .bundleIDMismatch(let pattern, let bundleID):
             return L("Bundle ID「%@」與描述檔樣式「%@」不符，簽出來也無法安裝，請先改成符合的值。", String(describing: (bundleID)), String(describing: (pattern)))
+        case .certificateMismatch(let p12Team, let provisionTeam):
+            return L("證書與描述檔不配對：p12 團隊 %@，描述檔團隊 %@，請確認是同一組證書。", p12Team, provisionTeam)
+        case .certificateExpired(let dateText):
+            return L("證書已過期（到期 %@），無法匯入或簽名，請換新證書。", dateText)
+        case .deliveryWrongApp(let bundleID):
+            return L("這不是 RM 簽名的 IPA（Bundle ID：%@），客人交付版只能用 RM 簽名未簽名 IPA。", bundleID)
         }
     }
 }

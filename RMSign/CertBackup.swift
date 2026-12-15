@@ -184,6 +184,7 @@ extension Store {
 
     /// 補填/更新證書密碼（還原後用）：先驗證 p12 密碼正確才寫入 Keychain。
     func setPassword(_ password: String, for cert: CertificateSet) throws {
+        let password = password.trimmingCharacters(in: .whitespacesAndNewlines)
         let p12Data = try Data(contentsOf: FileLayout.p12URL(id: cert.id))
         let subject = try ProvisionParser.validateP12(data: p12Data, password: password)
         guard Keychain.save(password: password, account: cert.id.uuidString) else {

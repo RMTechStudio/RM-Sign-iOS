@@ -186,10 +186,13 @@ final class Store: ObservableObject {
         let p12Data = try readSecurityScoped(p12URL)
         let provisionData = try readSecurityScoped(provisionURL)
 
+        let password = password.trimmingCharacters(in: .whitespacesAndNewlines)
         let subject = try ProvisionParser.validateP12(data: p12Data, password: password)
         guard let provision = ProvisionParser.parse(data: provisionData) else {
             throw RMSignError.provisionUnreadable
         }
+        try ProvisionParser.validatePairing(subject: subject, provision: provision)
+        try ProvisionParser.validateNotExpired(provision)
 
         let id = UUID()
         let dir = FileLayout.newCertificateDir(id: id)
@@ -241,24 +244,35 @@ final class Store: ObservableObject {
               fm.fileExists(atPath: provisionURL.path),
               let jsonData = try? Data(contentsOf: jsonURL),
               let meta = try? JSONDecoder().decode(BundledCertMeta.self, from: jsonData) else { return }
-        // 去重 1：描述檔 UUID 已存在
+        // 去重：描述檔 UUID 或 p12 內容 hash 已存在時，不重複匯入，
+        // 但仍把該組設為預設並補齊/更新密碼（舊版可能缺密碼或預設被別組佔走）。
+        var existing: CertificateSet?
         if let provisionData = try? Data(contentsOf: provisionURL),
-           let uuid = ProvisionParser.parse(data: provisionData)?.uuid,
-           certificates.contains(where: { $0.provisionUUID == uuid }) { return }
-        // 去重 2：p12 內容 hash 已存在（舊 metadata 沒有 UUID 時的備援）
-        if let p12Data = try? Data(contentsOf: p12URL) {
+           let uuid = ProvisionParser.parse(data: provisionData)?.uuid {
+            existing = certificates.first(where: { $0.provisionUUID == uuid })
+        }
+        if existing == nil, let p12Data = try? Data(contentsOf: p12URL) {
             let hash = SHA256.hash(data: p12Data)
-            for cert in certificates {
-                if let existing = try? Data(contentsOf: FileLayout.p12URL(id: cert.id)),
-                   SHA256.hash(data: existing) == hash { return }
-            }
+            existing = certificates.first(where: { cert in
+                guard let data = try? Data(contentsOf: FileLayout.p12URL(id: cert.id)) else { return false }
+                return SHA256.hash(data: data) == hash
+            })
+        }
+        if let existing {
+            let password = meta.password.trimmingCharacters(in: .whitespacesAndNewlines)
+            _ = Keychain.save(password: password, account: existing.id.uuidString)
+            setDefaultCertificate(id: existing.id)
+            return
         }
         do {
             let cert = try importCertificate(name: meta.name, p12URL: p12URL,
                                              provisionURL: provisionURL, password: meta.password)
             setDefaultCertificate(id: cert.id)
         } catch {
-            // 內建證書損壞不擋啟動，使用者仍可手動匯入
+            // 不擋啟動，但要讓使用者看得到原因（證書頁橫幅＋日誌），不要靜默失敗
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            certStatusWarning = L("內建證書自動匯入失敗：%@，請聯絡客服。", message)
+            SigningEngine.log(certStatusWarning ?? message)
         }
     }
 

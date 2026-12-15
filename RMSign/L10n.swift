@@ -63,6 +63,15 @@ func L(_ key: String, _ args: String...) -> String {
 
 enum L10nTables {
     static let zhHans: [String: String] = [
+        "證書與描述檔不配對：p12 團隊 %@，描述檔團隊 %@，請確認是同一組證書。": "证书与描述文件不配对：p12 团队 %@，描述文件团队 %@，请确认是同一组证书。",
+        "證書已過期（到期 %@），無法匯入或簽名，請換新證書。": "证书已过期（到期 %@），无法导入或签名，请换新证书。",
+        "Zsign 簽名未完成（completion 非成功），已停止打包。": "Zsign 签名未完成（completion 非成功），已停止打包。",
+        "簽名後缺少 _CodeSignature/CodeResources，已停止打包。": "签名后缺少 _CodeSignature/CodeResources，已停止打包。",
+        "已確認簽名完整性（CodeResources 存在）": "已确认签名完整性（CodeResources 存在）",
+        "這不是 RM 簽名的 IPA（Bundle ID：%@），客人交付版只能用 RM 簽名未簽名 IPA。": "这不是 RM 签名的 IPA（Bundle ID：%@），客人交付版只能用 RM 签名未签名 IPA。",
+        "客人交付版輸入版本：%@": "客人交付版输入版本：%@",
+        "輸入 IPA：%@ %@（%@）": "输入 IPA：%@ %@（%@）",
+        "內建證書自動匯入失敗：%@，請聯絡客服。": "内建证书自动导入失败：%@，请联系客服。",
         "%@ 個": "%@ 个",
         "%@ 台指定裝置": "%@ 台指定设备",
         "%@ 組": "%@ 组",
@@ -378,6 +387,15 @@ enum L10nTables {
     ]
 
     static let en: [String: String] = [
+        "證書與描述檔不配對：p12 團隊 %@，描述檔團隊 %@，請確認是同一組證書。": "Certificate and profile do not match: p12 team %@, profile team %@. Make sure they are the same certificate set.",
+        "證書已過期（到期 %@），無法匯入或簽名，請換新證書。": "Certificate expired (expiry %@); it cannot be imported or used for signing. Please get a new certificate.",
+        "Zsign 簽名未完成（completion 非成功），已停止打包。": "Zsign signing did not complete (completion was not successful); packaging stopped.",
+        "簽名後缺少 _CodeSignature/CodeResources，已停止打包。": "Missing _CodeSignature/CodeResources after signing; packaging stopped.",
+        "已確認簽名完整性（CodeResources 存在）": "Signing integrity confirmed (CodeResources present)",
+        "這不是 RM 簽名的 IPA（Bundle ID：%@），客人交付版只能用 RM 簽名未簽名 IPA。": "This is not the RM Sign IPA (Bundle ID: %@). Customer delivery builds must use the unsigned RM Sign IPA.",
+        "客人交付版輸入版本：%@": "Customer delivery input version: %@",
+        "輸入 IPA：%@ %@（%@）": "Input IPA: %@ %@ (%@)",
+        "內建證書自動匯入失敗：%@，請聯絡客服。": "Bundled certificate auto-import failed: %@. Please contact support.",
         "%@ 個": "%@ items",
         "%@ 台指定裝置": "%@ specified devices",
         "%@ 組": "%@ sets",
