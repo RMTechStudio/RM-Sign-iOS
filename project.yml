@@ -8,9 +8,10 @@ options:
 # Zsign-Package 的 Package.swift 使用 unsafeFlags，SwiftPM 規定這類套件只能用 branch / revision 引用，不能用 version。
 packages:
   Zsign:
-    url: https://github.com/khcrysalis/Zsign-Package
-    # 鎖定固定 commit，避免上游更新未經審查就自動進入編譯（簽名 App 會接觸 p12 私鑰）
-    revision: c4ba9da4283031c07efa03bce42c4b8602d22e73
+    url: https://github.com/RMTechStudio/Zsign-Package
+    # 自家 fork：修正 bundle.cpp removeProvision 條件寫反（embedded 不產出）。
+    # fork 修正 commit 後應改回 revision 鎖定，避免未經審查更新進入編譯。
+    branch: package
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation
     from: 0.9.19
@@ -20,8 +21,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.10.6"
-    CURRENT_PROJECT_VERSION: "35"
+    MARKETING_VERSION: "1.10.7"
+    CURRENT_PROJECT_VERSION: "36"
 targets:
   RMSign:
     type: application
