@@ -52,6 +52,8 @@ enum FileLayout {
     static var certificatesDir: URL { applicationSupport.appendingPathComponent("Certificates", isDirectory: true) }
     static var importsDir: URL { documents.appendingPathComponent("Imports", isDirectory: true) }
     static var signedDir: URL { documents.appendingPathComponent("Signed", isDirectory: true) }
+    /// 客人交付版獨立資料夾（Application Support，不出現在已簽名列表、檔案 App 看不到）
+    static var deliveryDir: URL { applicationSupport.appendingPathComponent("Delivery", isDirectory: true) }
     static var metadataFile: URL { applicationSupport.appendingPathComponent("certificates.json") }
 
     /// 舊版（v1.6.0 以前）證書位置，僅供遷移與 fallback 讀取
@@ -84,7 +86,7 @@ enum FileLayout {
 
     static func ensureDirectories() {
         let fm = FileManager.default
-        for dir in [certificatesDir, importsDir, signedDir] {
+        for dir in [certificatesDir, importsDir, signedDir, deliveryDir] {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
     }

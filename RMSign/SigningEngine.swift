@@ -20,6 +20,8 @@ struct SigningOptions: Sendable {
     var embedCertificatePassword = ""
     /// 指定輸出檔名（空字串用預設 <名稱>-signed.ipa）
     var outputFileName = ""
+    /// 指定輸出資料夾（nil 用 Signed；客人交付版用獨立資料夾，不進已簽名列表）
+    var outputDirectory: URL?
 }
 
 enum SigningEngine {
@@ -161,6 +163,13 @@ enum SigningEngine {
         }
         // arm64e slice 修正（Feather 無條件執行）：主執行檔與 Frameworks 內 Mach-O
         fixupARM64eSlices(appURL: appURL)
+        // 產生最小 entitlements：application-identifier 對齊實際 Bundle ID。
+        // 不傳的話 Zsign 用描述檔整包 entitlements（app-id 是描述檔樣式、
+        // 含不相符 app groups），客人裝置完整性驗證失敗（全能簽亦重寫 app-id）。
+        let finalBundleID = customBundleID.isEmpty ? originalInfo.bundleID : customBundleID
+        let entitlementsURL = try makeEntitlementsFile(provisionURL: provisionURL,
+                                                        bundleID: finalBundleID, in: workDir)
+        log(L("已產生 entitlements：%@", finalBundleID))
         log(L("呼叫 Zsign 簽名"))
         progress(L("簽名中…（大型 App 可能需要一點時間）"))
         var completionOK: Bool?
@@ -168,7 +177,7 @@ enum SigningEngine {
                             provisionPath: provisionURL.path,
                             p12Path: p12URL.path,
                             p12Password: password,
-                            entitlementsPath: "", // 照 Feather 預設不傳自訂 entitlements，Zsign 自行從描述檔取
+                            entitlementsPath: entitlementsURL.path,
                             removeProvision: false) { success in // false=保留 embedded.mobileprovision（實測 true 會移除，客人裝不了）
             completionOK = success
         }
@@ -203,10 +212,12 @@ enum SigningEngine {
         let outputName = options.outputFileName.isEmpty
             ? FileLayout.sanitizedFileName(customName.isEmpty ? originalInfo.displayName : customName) + "-signed.ipa"
             : options.outputFileName
-        let destination = FileLayout.signedDir.appendingPathComponent(outputName)
+        let outputDir = options.outputDirectory ?? FileLayout.signedDir
+        try? fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        let destination = outputDir.appendingPathComponent(outputName)
         let payloadDir = workDir.appendingPathComponent("Payload", isDirectory: true)
         // 先打包到暫存檔，成功才取代同名舊檔；打包失敗不毀掉上一份好的
-        let tempOutput = FileLayout.signedDir
+        let tempOutput = outputDir
             .appendingPathComponent(".tmp-\(UUID().uuidString).ipa")
         do {
             // shouldKeepParent: true 確保 zip 根目錄是 Payload/，符合 IPA 結構
@@ -244,6 +255,7 @@ enum SigningEngine {
         options.embedCertificateName = certificate.name
         options.embedCertificatePassword = password
         options.outputFileName = "RMSign-客人版-signed.ipa"
+        options.outputDirectory = FileLayout.deliveryDir
         return try sign(ipaURL: ipaURL, certificate: certificate, password: password,
                         customName: "", customBundleID: "", customVersion: "",
                         options: options, progress: progress)
@@ -399,34 +411,36 @@ enum SigningEngine {
         return rendered.pngData()
     }
 
-    /// 從描述檔 Entitlements 產生 entitlements.plist，application-identifier
-    /// 與 keychain-access-groups 換成目標 Bundle ID。
+    /// 產生最小 entitlements.plist：只留 application-identifier（團隊ID.BundleID）、
+    /// team-identifier、get-task-allow=false、keychain-access-groups。
+    /// 不帶入描述檔的 app groups/associated domains/icloud 等不相符權限，
+    /// 否則客人裝置完整性驗證失敗。團隊 ID 取自描述檔 TeamIdentifier，
+    /// 取不到時退回 application-identifier 前綴。
     private static func makeEntitlementsFile(provisionURL: URL, bundleID: String, in workDir: URL) throws -> URL {
         let data = try Data(contentsOf: provisionURL)
         guard let text = String(data: data, encoding: .isoLatin1),
               let start = text.range(of: "<?xml"),
               let end = text.range(of: "</plist>"),
               let xmlData = String(text[start.lowerBound..<end.upperBound]).data(using: .isoLatin1),
-              let plist = try PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any],
-              var entitlements = plist["Entitlements"] as? [String: Any] else {
+              let plist = try PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any] else {
             throw RMSignError.invalidIPA(L("描述檔解析失敗，無法產生 entitlements。"))
         }
-        let teamID = (plist["TeamIdentifier"] as? [String])?.first ?? ""
-        if !teamID.isEmpty {
-            entitlements["application-identifier"] = "\(teamID).\(bundleID)"
-            entitlements["com.apple.developer.team-identifier"] = teamID
-            if entitlements["keychain-access-groups"] != nil {
-                entitlements["keychain-access-groups"] = ["\(teamID).\(bundleID)"]
-            }
+        var teamID = (plist["TeamIdentifier"] as? [String])?.first ?? ""
+        if teamID.isEmpty,
+           let ent = plist["Entitlements"] as? [String: Any],
+           let appID = ent["application-identifier"] as? String,
+           let dot = appID.firstIndex(of: ".") {
+            teamID = String(appID[..<dot])
         }
-        // 移除擴展後，app groups / associated domains 等權限與描述檔不符會擋安裝
-        for key in ["com.apple.security.application-groups",
-                    "com.apple.developer.associated-domains",
-                    "com.apple.developer.icloud-container-identifiers",
-                    "com.apple.developer.ubiquity-container-identifiers",
-                    "com.apple.developer.icloud-services"] {
-            entitlements.removeValue(forKey: key)
+        guard !teamID.isEmpty else {
+            throw RMSignError.invalidIPA(L("描述檔解析失敗，無法產生 entitlements。"))
         }
+        let entitlements: [String: Any] = [
+            "application-identifier": "\(teamID).\(bundleID)",
+            "com.apple.developer.team-identifier": teamID,
+            "get-task-allow": false,
+            "keychain-access-groups": ["\(teamID).\(bundleID)"],
+        ]
         let outURL = workDir.appendingPathComponent("entitlements.plist")
         let outData = try PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
         try outData.write(to: outURL)
