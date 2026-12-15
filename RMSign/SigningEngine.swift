@@ -169,13 +169,8 @@ enum SigningEngine {
         }
         // arm64e slice 修正（Feather 無條件執行）：主執行檔與 Frameworks 內 Mach-O
         fixupARM64eSlices(appURL: appURL)
-        // 產生最小 entitlements：application-identifier 對齊實際 Bundle ID。
-        // 不傳的話 Zsign 用描述檔整包 entitlements（app-id 是描述檔樣式、
-        // 含不相符 app groups），客人裝置完整性驗證失敗（全能簽亦重寫 app-id）。
-        let finalBundleID = customBundleID.isEmpty ? originalInfo.bundleID : customBundleID
-        let entitlementsURL = try makeEntitlementsFile(provisionURL: provisionURL,
-                                                        bundleID: finalBundleID, in: workDir)
-        log(L("已產生 entitlements：%@", finalBundleID))
+        // entitlements 傳空：Zsign 用描述檔整包 entitlements（與全能簽一致，
+        // app-id 為描述檔樣式）。1.10.5 自製對齊 Bundle ID 實測完整性失敗，已還原。
         log(L("呼叫 Zsign 簽名"))
         progress(L("簽名中…（大型 App 可能需要一點時間）"))
         var completionOK: Bool?
@@ -183,8 +178,8 @@ enum SigningEngine {
                             provisionPath: provisionURL.path,
                             p12Path: p12URL.path,
                             p12Password: password,
-                            entitlementsPath: entitlementsURL.path,
-                            removeProvision: false) { success in // false=保留 embedded.mobileprovision（實測 true 會移除，客人裝不了）
+                            entitlementsPath: "",
+                            removeProvision: false) { success in // false=保留 embedded.mobileprovision 並封進 CodeResources（需 fork 修正 bundle.cpp 條件寫反）
             completionOK = success
         }
         log(L("Zsign 回傳：%@，completion：%@", String(describing: (ok)), String(describing: (String(describing: completionOK)))))
@@ -200,14 +195,9 @@ enum SigningEngine {
             throw RMSignError.signFailed(L("簽名後缺少 _CodeSignature/CodeResources，已停止打包。"))
         }
         log(L("已確認簽名完整性（CodeResources 存在）"))
-        // 此 Zsign wrapper 不嵌入描述檔（removeProvision true/false 實測都缺），
-        // 簽後自行補入；embedded.mobileprovision 不在 CodeResources 封簽範圍，不破壞簽名。
-        // 缺了它，沒裝過描述檔的裝置會完整性驗證失敗。
+        // embedded 必須由 Zsign 簽名時寫入並封進 CodeResources；簽後補入不在
+        // 封簽清單，完整性驗證失敗（實測）。缺了就擋下不打包。
         let embeddedProvision = appURL.appendingPathComponent("embedded.mobileprovision")
-        if !fm.fileExists(atPath: embeddedProvision.path) {
-            try? fm.copyItem(at: provisionURL, to: embeddedProvision)
-            log(L("已補入 embedded.mobileprovision"))
-        }
         guard fm.fileExists(atPath: embeddedProvision.path) else {
             throw RMSignError.signFailed(L("簽名後缺少 embedded.mobileprovision，已停止打包。"))
         }
@@ -420,42 +410,6 @@ enum SigningEngine {
             image.draw(in: CGRect(origin: origin, size: drawSize))
         }
         return rendered.pngData()
-    }
-
-    /// 產生最小 entitlements.plist：只留 application-identifier（團隊ID.BundleID）、
-    /// team-identifier、get-task-allow=false、keychain-access-groups。
-    /// 不帶入描述檔的 app groups/associated domains/icloud 等不相符權限，
-    /// 否則客人裝置完整性驗證失敗。團隊 ID 取自描述檔 TeamIdentifier，
-    /// 取不到時退回 application-identifier 前綴。
-    private static func makeEntitlementsFile(provisionURL: URL, bundleID: String, in workDir: URL) throws -> URL {
-        let data = try Data(contentsOf: provisionURL)
-        guard let text = String(data: data, encoding: .isoLatin1),
-              let start = text.range(of: "<?xml"),
-              let end = text.range(of: "</plist>"),
-              let xmlData = String(text[start.lowerBound..<end.upperBound]).data(using: .isoLatin1),
-              let plist = try PropertyListSerialization.propertyList(from: xmlData, options: [], format: nil) as? [String: Any] else {
-            throw RMSignError.invalidIPA(L("描述檔解析失敗，無法產生 entitlements。"))
-        }
-        var teamID = (plist["TeamIdentifier"] as? [String])?.first ?? ""
-        if teamID.isEmpty,
-           let ent = plist["Entitlements"] as? [String: Any],
-           let appID = ent["application-identifier"] as? String,
-           let dot = appID.firstIndex(of: ".") {
-            teamID = String(appID[..<dot])
-        }
-        guard !teamID.isEmpty else {
-            throw RMSignError.invalidIPA(L("描述檔解析失敗，無法產生 entitlements。"))
-        }
-        let entitlements: [String: Any] = [
-            "application-identifier": "\(teamID).\(bundleID)",
-            "com.apple.developer.team-identifier": teamID,
-            "get-task-allow": false,
-            "keychain-access-groups": ["\(teamID).\(bundleID)"],
-        ]
-        let outURL = workDir.appendingPathComponent("entitlements.plist")
-        let outData = try PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
-        try outData.write(to: outURL)
-        return outURL
     }
 
     /// 修正 arm64e slice 的 CPU subtype（加上 CPU_SUBTYPE_LIB64 0x80000000），
