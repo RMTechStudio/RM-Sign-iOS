@@ -100,28 +100,87 @@ enum InstallWorker {
         }
     }
 
-    /// 上傳 IPA binary，回傳 id 與安裝連結。
+    /// 安裝連結上限 500MB（Worker 分片存 KV，每片 10MB）。
+    static let maxUploadBytes: Int64 = 500 * 1024 * 1024
+
+    private struct InitResult: Decodable {
+        var id: String
+        var chunkSize: Int
+        var chunks: Int
+    }
+
+    /// 分片上傳 IPA：init → 逐片（失敗自動重試該片，最多 3 次）→ complete。
+    /// progress 回傳 0…1。回傳 id 與安裝連結。
     static func upload(ipaURL: URL, bundle: String, version: String,
-                       title: String, key: String) async throws -> UploadResult {
-        var components = URLComponents(url: baseURL.appendingPathComponent("upload"),
-                                       resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+                       title: String, key: String,
+                       progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> UploadResult {
+        let size = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? Int64) ?? 0
+        guard size > 0 else { throw WorkerError.badResponse }
+
+        // 1) init
+        let initData = try await post(path: "upload/init", key: key, query: [
             URLQueryItem(name: "bundle", value: bundle),
             URLQueryItem(name: "version", value: version),
-            URLQueryItem(name: "title", value: title)
-        ]
+            URLQueryItem(name: "title", value: title),
+            URLQueryItem(name: "size", value: String(size))
+        ])
+        guard let initResult = try? JSONDecoder().decode(InitResult.self, from: initData),
+              initResult.chunkSize > 0, initResult.chunks > 0 else {
+            throw WorkerError.badResponse
+        }
+
+        // 2) 逐片上傳
+        let handle = try FileHandle(forReadingFrom: ipaURL)
+        defer { try? handle.close() }
+        var sent: Int64 = 0
+        for n in 0..<initResult.chunks {
+            let length = min(Int64(initResult.chunkSize), size - sent)
+            let chunk = handle.readData(ofLength: Int(length))
+            guard Int64(chunk.count) == length else { throw WorkerError.badResponse }
+            var lastError: Error?
+            for _ in 0..<3 {
+                do {
+                    _ = try await post(path: "upload/chunk", key: key, query: [
+                        URLQueryItem(name: "id", value: initResult.id),
+                        URLQueryItem(name: "n", value: String(n))
+                    ], body: chunk)
+                    lastError = nil
+                    break
+                } catch {
+                    lastError = error
+                }
+            }
+            if let lastError { throw lastError }
+            sent += length
+            progress(Double(sent) / Double(size))
+        }
+
+        // 3) complete
+        let completeData = try await post(path: "upload/complete", key: key, query: [
+            URLQueryItem(name: "id", value: initResult.id),
+            URLQueryItem(name: "size", value: String(size)),
+            URLQueryItem(name: "chunks", value: String(initResult.chunks))
+        ])
+        guard let result = try? JSONDecoder().decode(UploadResult.self, from: completeData) else {
+            throw WorkerError.badResponse
+        }
+        return result
+    }
+
+    private static func post(path: String, key: String,
+                             query: [URLQueryItem], body: Data? = nil) async throws -> Data {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path),
+                                       resolvingAgainstBaseURL: false)!
+        components.queryItems = query
         guard let url = components.url else { throw WorkerError.badResponse }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(key, forHTTPHeaderField: "X-Upload-Key")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 120
-        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: ipaURL)
+        request.timeoutInterval = 180
+        let (data, response) = try await URLSession.shared.upload(for: request, from: body ?? Data())
         try check(response: response, data: data)
-        guard let result = try? JSONDecoder().decode(UploadResult.self, from: data) else {
-            throw WorkerError.badResponse
-        }
-        return result
+        return data
     }
 
     /// 查某次交付的安裝狀態。

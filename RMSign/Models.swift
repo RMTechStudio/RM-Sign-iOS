@@ -246,7 +246,6 @@ enum RMSignError: LocalizedError {
     case bundleIDMismatch(pattern: String, bundleID: String)
     case certificateMismatch(p12Team: String, provisionTeam: String)
     case certificateExpired(String)
-    case deliveryWrongApp(bundleID: String)
 
     var errorDescription: String? {
         switch self {
@@ -280,8 +279,6 @@ enum RMSignError: LocalizedError {
             return L("證書與描述檔不配對：p12 團隊 %@，描述檔團隊 %@，請確認是同一組證書。", p12Team, provisionTeam)
         case .certificateExpired(let dateText):
             return L("證書已過期（到期 %@），無法匯入或簽名，請換新證書。", dateText)
-        case .deliveryWrongApp(let bundleID):
-            return L("這不是 RM 簽名的 IPA（Bundle ID：%@），客人交付版只能用 RM 簽名未簽名 IPA。", bundleID)
         }
     }
 }

@@ -21,7 +21,9 @@ struct SettingsView: View {
     @State private var sellerKeyInput = ""
     @State private var sellerMessage: String?
     @State private var isUploadingDelivery = false
+    @State private var uploadProgress: Double = 0
     @State private var uploadError: String?
+    @State private var uploadTooLarge = false
     @State private var lastInstallURL: String?
     @State private var linkCopied = false
     @State private var deliveryRecords: [DeliveryRecord] = DeliveryHistory.load()
@@ -369,13 +371,13 @@ struct SettingsView: View {
         }
     }
 
-    /// 製作客人交付版：選客人證書 + 未簽名 RM 簽名 IPA，
-    /// 產出內建證書的已簽名 IPA，客人安裝後自動匯入證書。
+    /// 製作客人交付版：選客人證書 + 任意 IPA，用該證書簽名產安裝連結；
+    /// 輸入是 RM 簽名時內建證書，客人安裝後自動匯入。
     private var deliveryCard: some View {
         GlassCard {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(text: L("製作客人交付版"))
-                Text(L("選客人的證書與未簽名的 RM 簽名 IPA，產出內建證書的交付版。客人安裝後首次開啟，證書會自動匯入並設為預設。"))
+                Text(L("選客人的證書與任意 IPA，用該證書簽名後產生安裝連結。輸入是 RM 簽名時會內建證書，客人安裝後首次開啟自動匯入並設為預設；其他 App 只簽名，不內建證書。"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -406,7 +408,7 @@ struct SettingsView: View {
                             .foregroundStyle(.orange)
                     }
                 }
-                SecondaryButton(title: deliveryIPAURL.map { "IPA：\($0.lastPathComponent)" } ?? L("選擇未簽名 RM 簽名 IPA"),
+                SecondaryButton(title: deliveryIPAURL.map { "IPA：\($0.lastPathComponent)" } ?? L("選擇 IPA（任意 App）"),
                                 icon: "doc.zipper") {
                     showDeliveryPicker = true
                 }
@@ -416,7 +418,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Label(L("交付版 IPA 內含客人的 p12 與密碼，安裝連結請勿公開；個人證書綁客人 UDID，其他裝置無法使用。"),
+                Label(L("只有 RM 簽名交付版內含客人的 p12 與密碼，安裝連結請勿公開；其他 App 不內建證書。個人證書綁客人 UDID，其他裝置無法使用。安裝連結上限 500MB，超過請改用分享/匯出 IPA。"),
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -439,7 +441,7 @@ struct SettingsView: View {
                           systemImage: "checkmark.circle.fill")
                         .font(.subheadline).foregroundStyle(.green)
                     if isUploadingDelivery {
-                        Label(L("上傳中，產生安裝連結…"), systemImage: "icloud.and.arrow.up")
+                        Label(L("上傳中 %@%，產生安裝連結…", String(describing: Int(uploadProgress * 100))), systemImage: "icloud.and.arrow.up")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     if let lastInstallURL {
@@ -472,8 +474,10 @@ struct SettingsView: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline).foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
-                        SecondaryButton(title: L("重新上傳"), icon: "arrow.clockwise") {
-                            uploadDelivery(ipaURL: deliveryResultURL)
+                        if !uploadTooLarge {
+                            SecondaryButton(title: L("重新上傳"), icon: "arrow.clockwise") {
+                                uploadDelivery(ipaURL: deliveryResultURL)
+                            }
                         }
                     }
                     ShareLink(item: deliveryResultURL) {
@@ -522,6 +526,7 @@ struct SettingsView: View {
         deliveryError = nil
         deliveryResultURL = nil
         uploadError = nil
+        uploadTooLarge = false
         lastInstallURL = nil
         linkCopied = false
         lastDeliveryCertName = cert.name
@@ -668,12 +673,22 @@ struct SettingsView: View {
         }
     }
 
-    /// 製作完成後自動上傳客人版 IPA，拿安裝連結並記錄交付。
+    /// 製作完成後自動上傳交付版 IPA，拿安裝連結並記錄交付。
+    /// 安裝連結上限 500MB（分片上傳）：超過不嘗試上傳，提示改用分享/匯出。
     private func uploadDelivery(ipaURL: URL) {
         guard let key = SellerKey.current else {
             uploadError = L("尚未解鎖賣家模式。")
             return
         }
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: ipaURL.path)[.size] as? Int64) ?? 0
+        if fileSize > InstallWorker.maxUploadBytes {
+            uploadTooLarge = true
+            uploadError = L("IPA 超過 500MB（%@ MB），無法產生安裝連結，請改用下方分享/匯出 IPA。",
+                            String(format: "%.1f", Double(fileSize) / 1024 / 1024))
+            return
+        }
+        uploadTooLarge = false
+        uploadProgress = 0
         isUploadingDelivery = true
         uploadError = nil
         linkCopied = false
@@ -683,12 +698,15 @@ struct SettingsView: View {
                 let info = try await Task.detached(priority: .userInitiated) {
                     try SigningEngine.inspect(ipaURL: ipaURL)
                 }.value
+                let progressBinding = $uploadProgress
                 let result = try await InstallWorker.upload(
                     ipaURL: ipaURL,
                     bundle: info.bundleID,
                     version: info.version,
                     title: info.displayName,
-                    key: key)
+                    key: key) { fraction in
+                    Task { @MainActor in progressBinding.wrappedValue = fraction }
+                }
                 lastInstallURL = result.installUrl
                 deliveryRecords = DeliveryHistory.add(
                     DeliveryRecord(id: result.id, certName: certName,

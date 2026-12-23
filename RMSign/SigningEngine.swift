@@ -14,8 +14,10 @@ struct SigningOptions: Sendable {
     var injectDylibURLs: [URL] = []
     /// 自訂 App 圖示圖片資料（nil 不改圖示）
     var customIconData: Data?
-    /// 客人交付版：簽名前把證書三檔塞進 .app/BundledCert/（密碼寫入 cert.json）
+    /// 客人交付版（僅 RM 簽名）：簽名前把證書三檔塞進 .app/BundledCert/（密碼寫入 cert.json）
     var embedCertificate = false
+    /// 交付版簽其他 App 時移除輸入殘留的 BundledCert，絕不讓 p12/密碼外洩
+    var removeBundledCertificate = false
     var embedCertificateName = ""
     var embedCertificatePassword = ""
     /// 指定輸出檔名（空字串用預設 <名稱>-signed.ipa）
@@ -166,6 +168,12 @@ enum SigningEngine {
             try embedBundledCertificate(into: appURL, p12URL: p12URL, provisionURL: provisionURL,
                                         name: options.embedCertificateName,
                                         password: options.embedCertificatePassword)
+        } else if options.removeBundledCertificate {
+            let bundledDir = appURL.appendingPathComponent("BundledCert", isDirectory: true)
+            if fm.fileExists(atPath: bundledDir.path) {
+                try? fm.removeItem(at: bundledDir)
+                log(L("已移除輸入 IPA 殘留的 BundledCert/（不內建證書）"))
+            }
         }
         // arm64e slice 修正（Feather 無條件執行）：主執行檔與 Frameworks 內 Mach-O
         fixupARM64eSlices(appURL: appURL)
@@ -236,26 +244,27 @@ enum SigningEngine {
         return destination
     }
 
-    /// 製作客人交付版：把證書塞進未簽名 RM 簽名 IPA 的 .app/BundledCert/，
-    /// 再用該證書簽名，輸出 Signed/RMSign-客人版-signed.ipa。
-    /// 客人安裝後首次啟動會自動匯入內建證書並設為預設。
-    /// 注意：交付版 IPA 內含 p12 與密碼，安裝連結勿公開（個人證書綁 UDID，
-    /// 其他裝置裝不了，但仍不應公開散布）。
+    /// 製作客人交付版：任意 IPA 都可，用選定客人證書簽名後上傳產生安裝連結。
+    /// 只有輸入是 RM 簽名時才把證書塞進 .app/BundledCert/，客人安裝後首次
+    /// 啟動自動匯入並設為預設；其他 App 只簽名，絕不內建 p12/密碼。
+    /// 注意：RM 簽名交付版 IPA 內含 p12 與密碼，安裝連結勿公開（個人證書
+    /// 綁 UDID，其他裝置裝不了，但仍不應公開散布）。
     static func makeCustomerDelivery(ipaURL: URL,
                                      certificate: CertificateSet,
                                      password: String,
                                      progress: @escaping @Sendable (String) -> Void) throws -> URL {
-        // 先驗輸入身分：選錯成別的 App 會產出不會自動匯入證書的交付版
         let inputInfo = try inspect(ipaURL: ipaURL)
-        guard inputInfo.bundleID == "com.cpmrm.RMSign" else {
-            throw RMSignError.deliveryWrongApp(bundleID: inputInfo.bundleID)
-        }
-        log(L("客人交付版輸入版本：%@", inputInfo.version))
+        let isRMSign = inputInfo.bundleID == "com.cpmrm.RMSign"
+        log(L("客人交付版輸入：%@ %@ %@",
+              inputInfo.displayName, inputInfo.bundleID, inputInfo.version))
         var options = SigningOptions()
-        options.embedCertificate = true
+        options.embedCertificate = isRMSign
+        options.removeBundledCertificate = !isRMSign
         options.embedCertificateName = certificate.name
         options.embedCertificatePassword = password
-        options.outputFileName = "RMSign-客人版-signed.ipa"
+        options.outputFileName = isRMSign
+            ? "RMSign-客人版-signed.ipa"
+            : FileLayout.sanitizedFileName(inputInfo.displayName) + "-signed.ipa"
         options.outputDirectory = FileLayout.deliveryDir
         return try sign(ipaURL: ipaURL, certificate: certificate, password: password,
                         customName: "", customBundleID: "", customVersion: "",
